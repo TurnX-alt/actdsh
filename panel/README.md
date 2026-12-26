@@ -1,6 +1,6 @@
 # actdsh 校验面板
 
-[公开面板](https://turnx-alt.github.io/actdsh/) 从静态 [verification.json](https://turnx-alt.github.io/actdsh/verification.json) 读取官方通道观测、发布任务结果和发行附件信息。页面将本轮任务与最近可下载的版本分开显示。
+[公开面板](https://turnx-alt.github.io/actdsh/) 从静态 [verification.json](https://turnx-alt.github.io/actdsh/verification.json) 读取官方通道观测、发布任务结果和发行附件信息。社区推荐、最近发布任务和可下载的最新版分别显示。社区推荐来自已通过验收的发行说明，快照会复核附件身份与摘要。没有推荐时显示“暂无社区稳定版”，无法核实时隐藏下载入口并说明状态。
 
 ## 生成快照并预览
 

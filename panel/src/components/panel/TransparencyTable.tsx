@@ -6,6 +6,7 @@ const rows = [
   ["上游版本", "https://github.com/deepseek-ai/deepseek-harness/releases", "按观测时已公布的 dsh 版本计算差距，含预发布。最近 100 条记录内无法匹配时标为未知。"],
   ["发布任务", repo + "/actions/workflows/release-desktop.yml", "发布任务与已发布版本分别记录。任务通过时可能没有新版本。"],
   ["发行记录", repo + "/releases", "从发布说明核对官方 sha512 前缀，从各平台附件读取实装清单。"],
+  ["社区推荐", repo + "/releases", "通过双平台验收、升级回滚和历史资料迁移检查后自动推荐，保留上游版本标记。"],
 ];
 
 export function TransparencyTable() {

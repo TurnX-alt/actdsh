@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evidence, manifest, probe, releases, runSummary, trustedRuns } from "./snapshot.mjs";
+import { evidence, manifest, probe, releaseChannels, releases, runSummary, trustedRuns } from "./snapshot.mjs";
+import { fixtureRelease } from "../../shell/scripts/lib/community-fixture.mjs";
+import { promotionBody } from "../../shell/scripts/lib/community.mjs";
 
 const run = {
   id: 1234,
@@ -62,6 +64,36 @@ const job = {
   started_at: run.created_at, completed_at: run.updated_at,
   steps: [{ name: "复核官方桌面版产物（发布闸门）", conclusion: "success" }],
 };
+
+test("最新预发布和较早的社区推荐分别保留各自的版本、验收记录和附件", async () => {
+  const recommended = fixtureRelease("1.2.0-rc.1");
+  recommended.body = promotionBody(recommended, 5678);
+  const page = Array.from({ length: 100 }, (_, i) => ({
+    ...release, draft: false, prerelease: true, tag_name: "dsh-v1.3.0-alpha." + (101 - i),
+    published_at: new Date(Date.parse(recommended.published_at) + (100 - i) * 1000).toISOString(),
+  }));
+  const result = await releaseChannels((number) => number === 1 ? page : [recommended]);
+  assert.equal(result.release.tag_name, page[0].tag_name);
+  assert.equal(result.community.tag, recommended.tag_name);
+  assert.equal(result.community.prerelease, true);
+  assert.equal(result.community.runId, 5678);
+  for (const [platform, extension] of [["windows", ".zip"], ["linux", ".tar.gz"]]) {
+    const file = recommended.assets.find((asset) => asset.name.endsWith(extension));
+    assert.equal(result.community[platform].url, file.browser_download_url);
+    assert.equal(result.community[platform].digest, file.digest);
+  }
+});
+
+test("没有推荐和证据读取失败分开显示，附件失效不影响原始发行记录", async () => {
+  const item = fixtureRelease("1.2.0-rc.1");
+  assert.equal((await releaseChannels(() => [item])).community, null);
+  assert.equal((await releaseChannels(() => { throw new Error("网络不可用"); })).community, undefined);
+  item.body = promotionBody(item, 5678);
+  item.assets = item.assets.filter((asset) => !asset.name.endsWith(".tar.gz"));
+  const result = await releaseChannels(() => [item]);
+  assert.equal(result.community, undefined);
+  assert.equal(result.release.tag_name, item.tag_name);
+});
 
 test("发布 tag、时间和复核步骤均匹配时，才展示该次官方安装包的哈希前缀", () => {
   assert.deepEqual(evidence(release, run, [job]).official, {

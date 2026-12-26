@@ -4,16 +4,31 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_run:
+    workflows: [桌面版发布]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: 已发布候选包的主分支发布任务编号
+        type: string
+        required: true
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && 'community' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   shell-gates:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     name: 壳与打包配置门槛
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -42,6 +57,33 @@ jobs:
       - name: 核对面板快照的来源和失败状态
         run: node --test panel/scripts/snapshot.test.mjs
 
+  candidate:
+    name: 核对候选包及历史来源
+    needs: shell-gates
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name != 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      windows: ${{ steps.plan.outputs.windows }}
+      signature: ${{ steps.plan.outputs.signature }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.release_run }}
+        run: node shell/scripts/community-channel.mjs
+
   package:
     needs: shell-gates
     if: github.event_name == 'pull_request'
@@ -51,9 +93,13 @@ jobs:
       version: 0.4.0-alpha.2
 
   released:
-    name: Windows 公开发行包手动换版与回退
-    needs: shell-gates
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Windows 用户数据往返 ${{ matrix.previous }}
+    needs: candidate
+    if: needs.candidate.outputs.tag != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.candidate.outputs.matrix) }}
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -63,18 +109,25 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 26
+      - name: 检查 Windows 资料复制与插件目录链接
+        run: node --test shell/scripts/lib/portable-switch.test.mjs
       - name: 安装验收工具
         shell: bash
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefix e2e
           npm --prefix e2e run browser
       - name: 校验并交替启动两个发行包
-        run: node e2e/verify-releases.mjs
+        env:
+          ACTDSH_PREVIOUS: ${{ matrix.previous }}
+          ACTDSH_PREVIOUS_SHA256: ${{ matrix.sha256 }}
+          ACTDSH_CANDIDATE: ${{ needs.candidate.outputs.version }}
+          ACTDSH_CANDIDATE_SHA256: ${{ needs.candidate.outputs.windows }}
+        run: node e2e/verify-releases.mjs "$env:ACTDSH_PREVIOUS"
 
   upgrade:
     name: Windows 跨版本升级与回滚
-    needs: shell-gates
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: candidate
+    if: needs.candidate.outputs.tag != ''
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -96,6 +149,65 @@ jobs:
       - name: 经版本菜单升级到已发布版本并回滚
         env:
           ACTDSH_MENU_RUNNER: ${{ runner.environment }}
+          ACTDSH_CANDIDATE: ${{ needs.candidate.outputs.version }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: node shell/scripts/verify-desktop.mjs --upgrade
+
+  panel:
+    name: 校验面板和社区推荐
+    needs: candidate
+    if: needs.candidate.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: pnpm --dir panel install --frozen-lockfile
+      - run: node panel/scripts/snapshot.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: 预览候选发行说明中的推荐记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.release_run }}
+          CHECKED_SIGNATURE: ${{ needs.candidate.outputs.signature }}
+        run: node shell/scripts/community-channel.mjs preview
+      - run: pnpm --dir panel build
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix e2e
+          npm --prefix e2e run browser
+          npm --prefix e2e run panel
+
+  promote:
+    name: 登记社区稳定版
+    needs: [candidate, released, upgrade, panel]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') &&
+      needs.candidate.outputs.signature != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: 复核版本与摘要并发布验收记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.release_run }}
+          CHECKED_SIGNATURE: ${{ needs.candidate.outputs.signature }}
+        run: node shell/scripts/community-channel.mjs publish

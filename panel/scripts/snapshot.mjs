@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OFFICIAL_FEED_TARGETS } from "../../shell/scripts/lib/official-desktop-feed.mjs";
+import { findCommunity } from "../../shell/scripts/lib/community.mjs";
 
 const repo = "TurnX-alt/actdsh";
 const version = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
@@ -152,7 +153,19 @@ function publication(release, history, jobs) {
     run: run ? evidence(release, run, jobs(run)) : null };
 }
 
-function collect() {
+export async function releaseChannels(readPage) {
+  let release;
+  try {
+    const first = await readPage(1);
+    release = releases(first)[0];
+    const community = await findCommunity((page) => page === 1 ? first : readPage(page));
+    return { release, community };
+  } catch {
+    return { release };
+  }
+}
+
+async function collect() {
   const upstream = optional("上游版本列表", () => releases(api("deepseek-ai/deepseek-harness/releases?per_page=100"))) ?? [];
   const history = optional("通道探针记录", () => runs("probe-official-desktop", 20)) ?? [];
   const probes = history.slice(0, 10).map((run) => probe(run,
@@ -166,15 +179,17 @@ function collect() {
     return jobsByRun.get(run.id);
   }
   const latest = builds[0] ? runSummary(builds[0], jobs(builds[0])) : null;
-  const release = optional("已发布版本", () => releases(api(repo + "/releases?per_page=20"))[0]);
+  const { release, community } = await releaseChannels((page) => api(repo + "/releases?per_page=100&page=" + page));
+  if (community === undefined) console.warn("::warning::未能核实社区稳定版");
   const published = release ? publication(release, builds, jobs) : null;
-  if (!probes.length && !published && !latest) throw new Error("没有可核对的 GitHub 记录，停止部署");
-  return { schema: 1, generatedAt: new Date().toISOString(), probes, latest, published };
+  if (!probes.length && !published && !latest && !community) throw new Error("没有可核对的 GitHub 记录，停止部署");
+  return { schema: 1, generatedAt: new Date().toISOString(), probes, latest, published, community };
 }
 
 if (import.meta.main) {
-  const snapshot = collect();
+  const snapshot = await collect();
   writeFileSync(new URL("../public/verification.json", import.meta.url), JSON.stringify(snapshot, null, 2) + "\n");
   console.log("探针 " + snapshot.probes.length + " 轮，最近发布任务 " + (snapshot.latest?.id ?? "未知")
-    + "，发行版本 " + (snapshot.published?.tag ?? "未知"));
+    + "，发行版本 " + (snapshot.published?.tag ?? "未知")
+    + "，社区稳定版 " + (snapshot.community === null ? "暂无" : snapshot.community?.tag ?? "未知"));
 }

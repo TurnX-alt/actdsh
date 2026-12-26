@@ -8,6 +8,7 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { pipeline } = require('node:stream/promises');
 const { promisify } = require('node:util');
 const { compareVersions, parseVersion } = require('./scripts/lib/version-line.mjs');
+const { findCommunity } = require('./scripts/lib/community.mjs');
 
 const REPO = 'TurnX-alt/actdsh';
 const PREVIOUS = 'actdsh-previous.json';
@@ -37,6 +38,25 @@ function selectUpdate(releases, current, includePreview) {
     throw new Error(version + ' 的 Windows 发行包或 SHA256 信息不完整');
   }
   return { version, preview, url, size: asset.size, digest: asset.digest.slice(7) };
+}
+
+async function checkForUpdate(channel, current, readPage) {
+  if (channel === 'community') {
+    if (!parseVersion(current)) throw new Error('无法识别当前版本');
+    const recommendation = await findCommunity(readPage);
+    if (!recommendation) return { message: '暂无社区稳定版' };
+    const version = recommendation.tag.slice(5);
+    if (compareVersions(version, current) <= 0) return { message: '没有更新的社区稳定版' };
+    const preview = recommendation.prerelease;
+    const { url, size, digest } = recommendation.windows;
+    return {
+      message: '下载社区稳定版 ' + version + (preview ? '（上游预发布版）？' : '（上游正式版）？'),
+      update: { version, preview, url, size, digest: digest.slice(7) },
+    };
+  }
+  const update = selectUpdate(await readPage(1), current, channel === 'preview');
+  if (!update) return { message: channel === 'preview' ? '没有更新的版本' : '没有更新的正式版' };
+  return { message: '下载 ' + update.version + (update.preview ? ' 预发布版' : ' 正式版') + '？', update };
 }
 
 function trustedAsset(url) {
@@ -200,19 +220,21 @@ function installMenu(win) {
       app.quit();
     }
   }
-  async function check(includePreview) {
-    const response = await net.fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=100', {
-      redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20_000),
+  async function check(channel) {
+    const signal = AbortSignal.timeout(20_000);
+    const { message, update } = await checkForUpdate(channel, version, async (page) => {
+      const response = await net.fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=100&page=' + page, {
+        redirect: 'error', credentials: 'omit', cache: 'no-store', signal,
+      });
+      if (!response.ok) throw new Error('无法读取 GitHub 发布记录，HTTP ' + response.status);
+      return response.json();
     });
-    if (!response.ok) throw new Error('无法读取 GitHub 发布记录，HTTP ' + response.status);
-    const update = selectUpdate(await response.json(), version, includePreview);
     if (!update) {
-      const message = includePreview ? '没有更新的版本' : '没有更新的正式版';
-      await dialog.showMessageBox(win, { message, detail: '当前版本 ' + version });
+      await dialog.showMessageBox(win, { message, detail: '当前版本 ' + version, buttons: ['关闭'] });
       return;
     }
     const { response: choice } = await dialog.showMessageBox(win, {
-      message: '下载 ' + update.version + (update.preview ? ' 预发布版' : ' 正式版') + '？',
+      message,
       detail: '当前版本 ' + version + '。将从 GitHub 下载 ' + Math.ceil(update.size / 1048576)
         + ' MB，核对 SHA256 后解压到同级目录。旧版可用于回滚。',
       buttons: ['下载并校验', '取消'], defaultId: 1, cancelId: 1,
@@ -226,12 +248,13 @@ function installMenu(win) {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
     { label: '版本 ' + version, submenu: [
-      { label: '检查正式版更新…', click: () => run(() => check(false)) },
-      { label: '检查更新（含预发布版）…', click: () => run(() => check(true)) },
+      { label: '检查正式版更新…', click: () => run(() => check('official')) },
+      { label: '检查更新（含预发布版）…', click: () => run(() => check('preview')) },
       { label: '回滚到上一版…', enabled: fs.existsSync(path.join(currentDir, PREVIOUS)),
         click: () => run(async () => switchTo(await rollbackTarget(currentDir), '回滚到上一个便携版？')) },
+      { label: '检查社区稳定版更新…', click: () => run(() => check('community')) },
     ] },
   ]));
 }
 
-module.exports = { download, installMenu, selectUpdate, stageUpdate, rollbackTarget };
+module.exports = { checkForUpdate, download, installMenu, selectUpdate, stageUpdate, rollbackTarget };

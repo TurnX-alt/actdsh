@@ -34,7 +34,7 @@ writeFileSync('notes.md', [
   '## 安装与运行',
   'Windows x64 解压 zip 后运行 actdsh.exe。Linux x64 解压 tar.gz 后运行 actdsh。macOS 请使用上游桌面版。',
   'Ubuntu 若限制非特权用户命名空间，请将解压的 actdsh 目录安装至 /opt/actdsh 并设为 root 所有。由管理员将其中的 actdsh.apparmor 安装至 /etc/apparmor.d/actdsh，并用 apparmor_parser -r /etc/apparmor.d/actdsh 加载，再以普通用户启动。该配置只对指定程序生效。',
-  'Windows 版本菜单提供正式版和含预发布版两种更新检查。新版解压到同级目录，保留旧版以便回滚。请在切换前保存工作。',
+  'Windows 可分别检查上游正式版、含预发布版的更新和社区稳定版。菜单回滚只切换程序。请先保存工作并备份资料，从旧版升级时使用[受保护换版入口](https://github.com/TurnX-alt/actdsh#windows-跨版本保留两份资料)。',
   '## 官方桌面版产物复核', '- ' + summary,
   '该核对针对官方 Windows 通道，不代表便携包与官方安装器内容相同。',
   '## 构建版本清单', manifests.join('\n'),

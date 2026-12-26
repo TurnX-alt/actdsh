@@ -26,6 +26,8 @@
       "portable-update.js",
       "extract-update.ps1",
       "scripts/lib/version-line.mjs",
+      "scripts/lib/release-assets.mjs",
+      "scripts/lib/community.mjs",
       "loading.html",
       "icon.png",
       "package.json"

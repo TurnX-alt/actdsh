@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
-import { download, rollbackTarget, selectUpdate, stageUpdate } from '../../portable-update.js';
+import { checkForUpdate, download, rollbackTarget, selectUpdate, stageUpdate } from '../../portable-update.js';
+import { fixtureRelease } from './community-fixture.mjs';
+import { promotionBody } from './community.mjs';
 
 function release(version) {
   const name = 'actdsh-win-x64-' + version + '.zip';
@@ -42,6 +44,37 @@ test('拒绝错误来源、缺失或未上传完成的资产、无摘要及不�
     Object.assign(record.assets[0], change);
     assert.throws(() => selectUpdate([record], '0.1.0', true), /不完整/);
   }
+});
+
+test('社区推荐保留上游预发布提示，正式版和预览通道仍各自选版', async () => {
+  const candidate = fixtureRelease('1.1.0-rc.1');
+  candidate.body = promotionBody(candidate, 1234);
+  const read = () => [release('2.0.0-alpha.1'), release('1.2.0'), candidate];
+  const result = await checkForUpdate('community', '1.0.0', read);
+  const zip = candidate.assets.find((asset) => asset.name.endsWith('.zip'));
+  assert.match(result.message, /社区稳定版 1\.1\.0-rc\.1.*上游预发布版/);
+  assert.equal(result.update.url, zip.browser_download_url);
+  assert.equal(result.update.digest, zip.digest.slice(7));
+  assert.equal(result.update.size, zip.size);
+  assert.equal((await checkForUpdate('official', '1.0.0', read)).update.version, '1.2.0');
+  assert.equal((await checkForUpdate('preview', '1.0.0', read)).update.version, '2.0.0-alpha.1');
+  for (const version of ['1.1.0-rc.1', '1.1.0', '1.2.0']) {
+    const unchanged = await checkForUpdate('community', version, read);
+    assert.equal(unchanged.update, undefined);
+    assert.equal(unchanged.message, '没有更新的社区稳定版');
+  }
+});
+
+test('无社区推荐、无法联网或已推荐的附件被替换时不回退到最新预发布版', async () => {
+  const preview = release('2.0.0-rc.1');
+  const empty = await checkForUpdate('community', '1.0.0', () => [preview]);
+  assert.equal(empty.update, undefined);
+  assert.equal(empty.message, '暂无社区稳定版');
+  await assert.rejects(checkForUpdate('community', '1.0.0', () => { throw new Error('连接中断'); }), /连接中断/);
+  const candidate = fixtureRelease('1.1.0-rc.1');
+  candidate.body = promotionBody(candidate, 1234);
+  candidate.assets.find((asset) => asset.name.endsWith('.zip')).digest = 'sha256:' + 'f'.repeat(64);
+  await assert.rejects(checkForUpdate('community', '1.0.0', () => [preview, candidate]));
 });
 
 function installation(t) {

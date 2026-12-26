@@ -6,6 +6,31 @@ const snapshot = JSON.parse(readFileSync(new URL('../../panel/dist/verification.
 const repo = 'https://github.com/TurnX-alt/actdsh';
 
 describe('发行证据', () => {
+  test('区分社区稳定推荐和上游发布状态，按平台核对下载地址与摘要', async ({ app, screen, browser }) => {
+    await app.open();
+    await browser.setViewport({ width: 375, height: 812 });
+    const section = screen.getByRole('region', '社区稳定版');
+    const { community } = snapshot;
+    if (!community) {
+      await expect(section.getByText(community === null ? '暂无社区稳定版' : '暂时无法核实社区稳定版')).toBeVisible();
+      await expect(section.getByRole('link', /./)).toHaveCount(0);
+      return;
+    }
+    const { tag, prerelease, runId } = community;
+    await expect(section.getByRole('link', tag)).toHaveAttribute('href', repo + '/releases/tag/' + tag);
+    await expect(section.getByText(prerelease ? '上游预发布版' : '上游正式版')).toBeVisible();
+    await expect(section.getByRole('link', '查看验收记录')).toHaveAttribute('href', repo + '/actions/runs/' + runId);
+    const version = tag.slice(5);
+    const base = repo + '/releases/download/' + tag + '/actdsh-';
+    await expect(section.getByRole('link', 'Windows x64 ZIP')).toHaveAttribute('href', base + 'win-x64-' + version + '.zip');
+    await expect(section.getByRole('link', 'Linux x64 tar.gz')).toHaveAttribute('href', base + 'linux-x64-' + version + '.tar.gz');
+    await section.getByText('核对 SHA-256').tap();
+    for (const file of [community.windows, community.linux]) {
+      await expect(section.getByText(file.digest.slice(7))).toBeVisible();
+    }
+    expect(await browser.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
   test('查看本轮任务和上次可下载版本的独立来源', async ({ app, screen }) => {
     await app.open();
     const release = screen.getByRole('region', '桌面版发布');
