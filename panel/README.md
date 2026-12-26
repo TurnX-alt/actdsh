@@ -1,27 +1,32 @@
 # actdsh 校验面板
 
-actdsh 发行链路的独立校验视图：官方通道可达性与版本漂移、官方产物 sha512 门禁、
-钉死依赖构建清单。静态单页，数据取自每日探针与构建记录的真实快照。
+[公开面板](https://turnx-alt.github.io/actdsh/) 从静态 [verification.json](https://turnx-alt.github.io/actdsh/verification.json) 读取官方通道观测、发布任务结果和发行附件信息。页面将本轮任务与最近可下载的版本分开显示。
 
-## 本地开发
+## 生成快照并预览
 
-```sh
-pnpm install
-pnpm dev
-```
-
-## 构建
+以下命令均在仓库根目录执行。使用 Node.js 24 的最新补丁版或 Node.js 26、npm、pnpm 10 和已登录的 GitHub CLI。生成快照需要读取公开发行记录、工作流和探针附件。
 
 ```sh
-pnpm build      # 产物在 dist/
-pnpm preview
+gh auth status
+pnpm --dir panel install --frozen-lockfile
+pnpm --dir panel test
+pnpm --dir panel snapshot
+pnpm --dir panel build
+pnpm --dir panel preview
 ```
 
-## 技术栈
+打开终端显示的 `/actdsh/` 地址。开发时可改用 `pnpm --dir panel dev`。按 Ctrl+C 退出。
 
-React + TypeScript + Vite，shadcn/ui，Tailwind v4，oklch 设计令牌。功能图标用
-lucide，平台品牌标用 Microsoft / Apple 官方形状。
+快照生成在 `panel/public/verification.json`，不提交到 Git。构建时 Vite 将它复制到 `panel/dist/`。要更新本地预览的数据，重新执行 `snapshot` 和 `build`。未取得任何可核对记录时，快照生成会失败。
 
-## 数据与说明
+## 检查构建产物
 
-快照见 `src/data/verification.ts`；产品说明见 `PRODUCT.md`。
+先完成上面的构建，再运行浏览器测试。测试会自行启动并关闭预览服务，检查版本筛选、窄屏显示、下载链接、发布记录和复核结果。
+
+```sh
+npm ci --prefix e2e --ignore-scripts --no-audit --no-fund
+npm --prefix e2e run browser
+npm --prefix e2e run panel
+```
+
+[Pages 工作流](../.github/workflows/pages.yml) 在主分支的官方通道探针或桌面版发布任务完成后重建快照。构建和浏览器检查通过后才会部署。线上内容以[最近成功的部署](https://github.com/TurnX-alt/actdsh/actions/workflows/pages.yml)为准。

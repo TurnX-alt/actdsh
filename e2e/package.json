@@ -6,6 +6,7 @@
     "browser": "playwright-core install chromium --only-shell",
     "panel": "e2e run tests/panel.e2e.ts",
     "desktop": "e2e run tests/desktop.e2e.ts",
+    "upgrade": "e2e run tests/upgrade.e2e.ts",
     "explore": "e2e explore"
   },
   "devDependencies": {

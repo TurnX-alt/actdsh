@@ -3,6 +3,8 @@ const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const fs = process.versions.electron ? require('original-fs') : require('node:fs');
 const path = require('node:path');
+const { on, once } = require('node:events');
+const { setTimeout: wait } = require('node:timers/promises');
 const { pipeline } = require('node:stream/promises');
 const { promisify } = require('node:util');
 const { compareVersions, parseVersion } = require('./scripts/lib/version-line.mjs');
@@ -37,17 +39,62 @@ function selectUpdate(releases, current, includePreview) {
   return { version, preview, url, size: asset.size, digest: asset.digest.slice(7) };
 }
 
-async function download(url) {
-  const options = { redirect: 'manual', signal: AbortSignal.timeout(15 * 60_000) };
-  let response = await fetch(url, options);
-  if (response.status === 302) {
-    const target = new URL(response.headers.get('location'));
-    if (!['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'].includes(target.origin)
-      || target.username || target.password) throw new Error('下载来源不属于 GitHub 发行资产');
-    response = await fetch(target, options);
+function trustedAsset(url) {
+  const target = URL.parse(url);
+  return target && !target.username && !target.password && [
+    'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com',
+  ].includes(target.origin);
+}
+
+async function* download({ url, size }, request = require('electron').net.request) {
+  let received = 0;
+  const deadline = AbortSignal.timeout(60 * 60_000);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const req = request({ url, redirect: 'manual', credentials: 'omit' });
+    const abort = new AbortController();
+    const signal = AbortSignal.any([deadline, abort.signal]);
+    const idle = setTimeout(() => abort.abort(), 90_000);
+    let rejection;
+    let redirected = false;
+    if (received) req.setHeader('Range', 'bytes=' + received + '-');
+    req.on('redirect', (status, method, location) => {
+      if (redirected || status !== 302 || method !== 'GET' || !trustedAsset(location)) {
+        rejection = '下载来源不属于 GitHub 发行资产';
+        abort.abort();
+        return;
+      }
+      redirected = true;
+      req.followRedirect();
+    });
+    req.on('error', () => abort.abort());
+    try {
+      const ready = once(req, 'response', { signal });
+      req.end();
+      const [response] = await ready;
+      response.on('aborted', () => abort.abort());
+      const range = 'bytes ' + received + '-' + (size - 1) + '/' + size;
+      if (received ? response.statusCode !== 206 || String(response.headers['content-range']) !== range
+        : response.statusCode !== 200) {
+        rejection = '下载响应与所请求的文件范围不一致，HTTP ' + response.statusCode;
+        throw new Error(rejection);
+      }
+      for await (const [chunk] of on(response, 'data', { signal, close: ['end'] })) {
+        idle.refresh();
+        received += chunk.length;
+        yield chunk;
+      }
+      if (received === size) return;
+    } catch {
+      if (rejection) throw new Error(rejection);
+    } finally {
+      clearTimeout(idle);
+      req.abort();
+    }
+    if (deadline.aborted || received >= size || attempt === 2) {
+      throw new Error('下载中断，已收到 ' + received + ' / ' + size + ' 字节。请检查网络后重新检查更新。');
+    }
+    await wait((attempt + 1) * 1000);
   }
-  if (response.status !== 200) throw new Error('下载失败，HTTP ' + response.status);
-  return response.body;
 }
 
 async function fingerprint(dir) {
@@ -125,7 +172,7 @@ async function stageUpdate(currentDir, update, stream, progress) {
 }
 
 function installMenu(win) {
-  const { app, Menu, dialog } = require('electron');
+  const { app, Menu, dialog, net } = require('electron');
   const currentDir = path.dirname(process.execPath);
   const version = app.getVersion();
   let busy = false;
@@ -154,8 +201,8 @@ function installMenu(win) {
     }
   }
   async function check(includePreview) {
-    const response = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=100', {
-      redirect: 'error', signal: AbortSignal.timeout(20_000),
+    const response = await net.fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=100', {
+      redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error('无法读取 GitHub 发布记录，HTTP ' + response.status);
     const update = selectUpdate(await response.json(), version, includePreview);
@@ -171,7 +218,7 @@ function installMenu(win) {
       buttons: ['下载并校验', '取消'], defaultId: 1, cancelId: 1,
     });
     if (choice !== 0) return;
-    const exe = await stageUpdate(currentDir, update, await download(update.url), (value) => {
+    const exe = await stageUpdate(currentDir, update, download(update), (value) => {
       if (!win.isDestroyed()) win.setProgressBar(value);
     });
     if (!win.isDestroyed()) await switchTo(exe, '已准备好 ' + update.version);
@@ -187,4 +234,4 @@ function installMenu(win) {
   ]));
 }
 
-module.exports = { installMenu, selectUpdate, stageUpdate, rollbackTarget };
+module.exports = { download, installMenu, selectUpdate, stageUpdate, rollbackTarget };

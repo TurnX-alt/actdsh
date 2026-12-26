@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, request } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
-import { rollbackTarget, selectUpdate, stageUpdate } from '../../portable-update.js';
+import { download, rollbackTarget, selectUpdate, stageUpdate } from '../../portable-update.js';
 
 function release(version) {
   const name = 'actdsh-win-x64-' + version + '.zip';
@@ -82,6 +84,48 @@ function packageBytes(current, extra = '') {
 function metadata(bytes) {
   return { version: '2.0.0', size: bytes.length, digest: createHash('sha256').update(bytes).digest('hex') };
 }
+
+async function interruptedTransfer(t, bytes, mode) {
+  const offset = Math.floor(bytes.length / 2);
+  const server = createServer((req, res) => {
+    if (!req.headers.range) {
+      res.writeHead(200, { 'Content-Length': bytes.length });
+      res.write(bytes.subarray(0, offset), () => setTimeout(() => res.destroy(), 35));
+      return;
+    }
+    if (req.headers.range !== 'bytes=' + offset + '-') return res.writeHead(416).end();
+    if (mode === 'restart') return res.writeHead(200).end(bytes);
+    const start = mode === 'wrong-offset' ? 0 : offset;
+    res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + (bytes.length - 1) + '/' + bytes.length });
+    const rest = Buffer.from(bytes.subarray(offset));
+    if (mode === 'tampered') rest[0] ^= 1;
+    res.end(rest);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port + '/download';
+  return download({ url, size: bytes.length }, (options) => request(options.url));
+}
+
+test('连接中断后只续传尚未收到的字节，整包校验通过后再安装', async t => {
+  const current = installation(t);
+  const bytes = packageBytes(current);
+  const stream = await interruptedTransfer(t, bytes, 'resume');
+  const next = await stageUpdate(current, metadata(bytes), stream);
+  assert.equal(readFileSync(next, 'utf8'), 'c');
+  assert.equal(readFileSync(join(current, 'keep.txt'), 'utf8'), 'user-data');
+});
+
+test('拒绝忽略续传范围、错位和被替换的数据，保留当前版本', async t => {
+  const current = installation(t);
+  const bytes = Buffer.from('abcdefgh');
+  for (const mode of ['restart', 'wrong-offset', 'tampered']) {
+    const stream = await interruptedTransfer(t, bytes, mode);
+    await assert.rejects(stageUpdate(current, metadata(bytes), stream), mode === 'tampered' ? /SHA256/ : /范围/);
+    assert.deepEqual(readdirSync(join(current, '..')), ['旧版本 A']);
+  }
+});
 
 test('下载截断、超长及内容损坏均不落地，临时目录被回收', async (t) => {
   const current = installation(t);

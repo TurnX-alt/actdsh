@@ -1,48 +1,69 @@
-# actdsh — 可独立核对的发行链路
+# actdsh 便携版与发行校验
 
-**任何人无需信任维护者本人，即可独立核对 actdsh 每一版发行链路的三类证据：官方通道可达性与版本漂移、官方产物 sha512 门禁、钉死依赖构建清单。**
+**[打开独立校验面板](https://turnx-alt.github.io/actdsh/)** · [下载 Windows 和 Linux 便携包](https://github.com/TurnX-alt/actdsh/releases) · [查看发布记录](https://github.com/TurnX-alt/actdsh/actions/workflows/release-desktop.yml)
 
-**[打开独立校验面板](https://turnx-alt.github.io/actdsh/)** · [仓库](https://github.com/TurnX-alt/actdsh) · [下载](https://github.com/TurnX-alt/actdsh/releases)
+actdsh 将上游 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）打包成第三方桌面应用，自带 Node.js 和插件管理所需的 pnpm。校验面板可查看官方通道的版本差距、最近一次发布任务的结果，以及可下载版本的构建清单。
 
-actdsh 是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（简称 dsh）的第三方 Windows 便携分发。官方桌面版只经自家 CDN 分发、GitHub Release 不挂安装包，通道声明的 sha512 此前没有第三方核对过。本仓库把这条发行链路的证据摆成公开可核对的视图：面板上的每一项都能落到具体的发布 run、产物哈希与依赖清单，读者自行判断某个产物是否可信、是否落后上游，而不必信任任何单一环节。
+## <img src="assets/icons/download-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/download-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 下载与启动
 
-- 上游官方仓库：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
-- 本项目性质：第三方打包分发，非 deepseek-ai 官方产品；dsh 的功能问题请反馈到上游（见文末声明）
-- macOS 请用官方版：上游自 2026-09-24 起发布带自动更新的桌面版，本仓库不再产出 macOS 包
+在 [Releases](https://github.com/TurnX-alt/actdsh/releases) 选择版本，下载 **Assets** 中对应平台的压缩包。标有 **Pre-release** 的版本仍处于预发布阶段。
 
-## <img src="assets/icons/shield-check-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/shield-check-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 面板里能核对什么
+| 平台 | 下载文件 | 启动方式 |
+| --- | --- | --- |
+| Windows x64 | `actdsh-win-x64-<版本>.zip` | 完整解压到单独的文件夹，双击 `actdsh.exe` |
+| Linux x64 | `actdsh-linux-x64-<版本>.tar.gz` | 在图形桌面中解压，进入 `actdsh` 目录，运行 `./actdsh` |
+| macOS | [上游官方下载页](https://www.deepseek.com/harness/) | 按官方说明安装，actdsh 不再发布 macOS 包 |
 
-三类证据，都不需要信任维护者本人：
+启动前可用 Windows PowerShell 的 `Get-FileHash -Algorithm SHA256` 或 Linux 的 `sha256sum` 计算下载文件的摘要，与该版本发布说明中同名文件的 **SHA-256** 逐位核对。如果不一致，请勿运行。
 
-| 证据 | 你能核对什么 |
+**Ubuntu 的沙箱权限**。如果系统[限制非特权用户命名空间](https://documentation.ubuntu.com/release-notes/24.04/)，请让管理员将解压后的目录安装到 `/opt/actdsh`，并将目录和内容的所有者设为 root。将包内的 `actdsh.apparmor` 安装到 `/etc/apparmor.d/actdsh`，用 `apparmor_parser -r /etc/apparmor.d/actdsh` 加载配置。该配置只匹配 `/opt/actdsh/actdsh`。完成后以普通用户身份启动应用。
+
+## <img src="assets/icons/circle-help-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/circle-help-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 更新与回滚
+
+切换版本前请保存工作并备份用户数据。配置、会话、技能和插件默认存放在当前用户的 `.dsh` 目录，Windows 为 `%USERPROFILE%\.dsh`，Linux 为 `~/.dsh`。同一用户的多个版本共用这些数据。回滚只切换应用程序，无法撤销新版对数据的修改。
+
+### Windows 版本菜单
+
+从 `dsh-v0.4.0-alpha.2` 起提供此菜单。更早的发行包需要先手动更新。选择更新时请保持网络连接，若下载中断，原版仍可继续使用。
+
+1. 在菜单栏打开 **版本**。选择 **检查正式版更新…**，仅查找发布标记为正式版且版本号不含预发布后缀的更新。要接收 alpha、rc 等版本，选择 **检查更新（含预发布版）…**。actdsh 沿用上游的预发布标记，不另选预发布包作为稳定版。
+2. 确认目标版本，选择 **下载并校验**。应用核对下载来源、大小、SHA-256 和包内 dsh 版本，将新版放在原文件夹旁的 `actdsh-<版本>` 目录。父目录须可写，已有同名目录时不会覆盖。
+3. 选择 **重启并切换**。记下提示中的新路径，后续从新目录启动。指向旧目录的快捷方式仍会打开旧版。
+4. 若需切回旧版，在新版的 **版本** 菜单中选择 **回滚到上一版…** 并确认重启。请保留原目录的名称和位置。旧版主程序或应用归档的指纹发生变化时，回滚会中止。
+
+### 手动更新
+
+Linux 或没有 **版本** 菜单的 Windows 旧版可从 Releases 下载新版，解压到另一目录。退出当前版本，再启动新目录中的程序。手动解压不会创建菜单回滚记录，保留的旧目录可用于手动切回。
+
+### 跨版本验证
+
+[Windows 升级与回滚检查](.github/workflows/ci.yml)使用当前桌面壳和上游 `0.4.0-alpha.1` 构建起点包，目标是从 GitHub 下载的实际发行包。起点包仅供测试。检查覆盖取消下载、确认升级、从新版回滚，以及应用版本、进程切换和隔离用户目录中的技能文件与用户标识。结果见对应 PR 的检查记录。
+
+在独立 Windows 测试账户中，可对上述起点包运行 `node shell/scripts/verify-desktop.mjs <成品目录> --upgrade`。目录须同时包含 ZIP 和 Windows 构建清单。先按[面板测试说明](panel/README.md#检查构建产物)安装浏览器测试依赖。本地运行时跟随提示操作版本菜单，托管 Windows 任务会自动操作。不要在个人日常使用的账户上做回滚演练。
+
+## <img src="assets/icons/shield-check-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/shield-check-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 如何核对发行记录
+
+[校验面板](https://turnx-alt.github.io/actdsh/) 分开展示最近一次任务和最近可下载的版本。任务失败或本轮没有新版本时，旧版仍可下载。请对照两处时间和版本号。
+
+| 面板项目 | 证据与范围 |
 | --- | --- |
-| 官方通道可达性与版本漂移 | 每条官方分发通道的当前版本、发布 run、发布时间，以及相对上游落后几版；落后通道以颜色 + 落后版本数文字双重标示 |
-| 官方产物 sha512 门禁 | 最近一次门禁的具体 run、sha512 前缀与可点的产物链接；门禁对官方分发字节做 sha512 校验，失败即中止打包 |
-| 钉死依赖构建清单 | 这一版实际锁定的依赖数与独立补充依赖的逐条版本，可与真实安装树对账 |
+| 官方分发通道 | [每日探针](https://github.com/TurnX-alt/actdsh/actions/workflows/probe-official-desktop.yml) 记录官方 Windows 和 macOS 通道的可达性、版本及发布时间。版本漂移记录展示最近至多 10 轮观测 |
+| 桌面版发布 | 可查看构建、启动验证、官方产物复核和发布各阶段的结果，以及可下载的压缩包 |
+| SHA-512 复核 | 创建 Release 前下载当时的官方 Windows x64 安装器，核对大小和 SHA-512。与官方通道声明不符时停止发布 |
+| 构建依赖清单 | 各平台的 `upstream-versions-*.json` 记录包内锁定的 dsh 家族版本和独立版本线，供下载核对 |
 
-面板为静态单页，数据取自每日探针与构建记录的真实快照，逐项可核对到具体的发布 run 与产物哈希。所有状态与动作语义用图标 + 文字双重表达，不单独靠颜色承载。
+例如，[dsh-v0.4.0-alpha.2](https://github.com/TurnX-alt/actdsh/releases/tag/dsh-v0.4.0-alpha.2) 的[发布任务](https://github.com/TurnX-alt/actdsh/actions/runs/51934331150) 解压并启动了两个平台的便携包，验证了会话界面、插件搜索及 pnpm。当时复核的官方 Windows 安装器版本是 `0.3.0-rc.5`。该安装器的 SHA-512 不能用于校验便携包。依赖清单也不保证重新构建后每个字节都相同。
 
-## <img src="assets/icons/circle-help-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/circle-help-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 数据与边界
+主分支的官方通道探针或桌面版发布任务完成后，[Pages](https://github.com/TurnX-alt/actdsh/actions/workflows/pages.yml) 会自动重建面板。页面显示[上一次部署的快照](https://turnx-alt.github.io/actdsh/verification.json)及观测时间。通道快照超过 48 小时后，页面会提示过期。
 
-- 面板是**带观测时间的快照视图**，不是实时仪表盘；数据刷新依赖重新构建发布，页面上标明观测时刻。
-- 这**不等于可复现构建的证明**：字节级可复现需要固定工具链与构建环境逐位一致。本仓库保证的是依赖版本被钉死、产物被真实启动验证、官方产物被第三方核对。
-- 面板为独立校验视图，不代表官方立场；所列证据均可由任何人独立核对。
+## <img src="assets/icons/scale-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/scale-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 许可与反馈
 
-## <img src="assets/icons/download-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/download-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 下载 Windows 免安装包
+- 本仓库的打包脚本和桌面壳采用 [MIT 许可](./LICENSE)。打包、更新或面板问题请提交到 [actdsh Issues](https://github.com/TurnX-alt/actdsh/issues)。
+- dsh 本体 © deepseek-ai，采用 [MIT 许可](https://github.com/deepseek-ai/deepseek-harness/blob/master/LICENSE)。actdsh 与 deepseek-ai 无隶属关系。dsh 功能问题请反馈至[上游仓库](https://github.com/deepseek-ai/deepseek-harness/issues)。
+- 文档功能图标取自 [lucide](https://lucide.dev)（ISC 许可），经 [Iconify](https://iconify.design/) 引入。平台品牌标取自 [LobeHub Icons](https://lobehub.com/icons)（MIT 许可）。本仓库派生了浅色和深色版本。图标仅作标识，不代表品牌背书，相关商标归各自所有者。
 
-到 [Releases 页面](https://github.com/TurnX-alt/actdsh/releases) 下载 `actdsh-win-x64-<版本>.zip`：解压到任意位置（含 U 盘），双击 actdsh.exe 即用，不写注册表、不需要 Node.js 或 npm。配置、会话、技能、插件数据与官方版共用用户目录的 `.dsh` 文件夹（Windows：`%USERPROFILE%\.dsh`）。
+## English summary
 
-首次运行若遇 SmartScreen 提示，是因为未购买商业代码签名证书；确认下载自本仓库 Releases 后点「更多信息」→「仍要运行」即可。macOS 请用官方桌面版。
+actdsh packages DeepSeek Harness for Windows x64 and Linux x64. Download the ZIP or tar.gz from [Releases](https://github.com/TurnX-alt/actdsh/releases) and check its SHA-256 before launching. On macOS, use the [official desktop app](https://www.deepseek.com/harness/).
 
-## <img src="assets/icons/scale-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/scale-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 许可与声明
-
-- 本仓库的打包脚本与壳代码：[MIT](./LICENSE)。
-- 文档图标：功能 glyph 取自 [lucide](https://lucide.dev)（ISC 许可）经 iconify；平台品牌标（Microsoft / Apple）取自 [LobeHub Icons](https://lobehub.com/icons)（MIT）。浅色/深色双主题变体由本仓库派生。图标仅作文档语义标识，不代表品牌背书；可下载不等于授权，相关商标归各自所有者。
-- dsh 本体：© deepseek-ai，[MIT](https://github.com/deepseek-ai/deepseek-harness/blob/master/LICENSE)。
-- actdsh 与 deepseek-ai 无隶属关系，仅为社区分发；dsh 的功能问题请反馈至[上游仓库](https://github.com/deepseek-ai/deepseek-harness/issues)。
-
-## English Summary
-
-actdsh is a third-party Windows portable distribution of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh). Its public face is an **independent verification panel**: anyone can check the release chain without trusting the maintainer, across three evidence classes — official channel reachability and version drift, a sha512 gate over the official artifact, and a pinned-dependency build manifest. Every item resolves to a concrete publish run, artifact hash or dependency list. The official desktop app ships only via its own CDN with zero GitHub Release assets, so no third party had verified the channel's declared sha512 against the served bytes before actdsh. The panel is a static page built from real probe and build snapshots, each labeled with its observation time; it is not a reproducible-build proof and does not represent the official position. Installer-free Windows zips remain available on Releases; macOS comes from upstream. Third-party packaging, not an official deepseek-ai product.
-
-最近更新：2026-11-13
+Windows users can opt into preview updates and keep the previous installation for rollback. Both versions share the user’s `.dsh` data. Back it up before switching. The [verification panel](https://turnx-alt.github.io/actdsh/) links to build manifests, channel history and the SHA-512 check of the official Windows installer.
