@@ -68,6 +68,26 @@ test('外部链接使换版中止，清理未完成的临时目录后可以重�
   assert.equal(read(join(switchTo('upgrade'), 'workspace.json')), 'original');
 });
 
+test('旧版自动生成的运行时索引不带入新版，指向同一位置的用户插件链接仍被拒绝', t => {
+  const { home, source } = setup(t);
+  const old = join(home, 'previous');
+  const runtime = join(old, 'resources/dsh/runtime/node_modules');
+  const dep = join(runtime, '@deepseek-ai', 'dsh');
+  const generated = join('profiles', 'node_modules', '@deepseek-ai');
+  const plugins = join(source, 'profiles', 'web', 'node_modules');
+  for (const dir of [dep, join(source, generated), plugins]) mkdirSync(dir, { recursive: true });
+  const cache = join(generated, 'dsh');
+  link(dep, join(source, cache));
+  const user = join(plugins, 'user-plugin');
+  link(dep, user);
+  const upgrade = () => prepareProfile('upgrade', source, previous, current, old);
+  assert.throws(upgrade, /以外的链接/);
+  unlinkSync(user);
+  const copy = upgrade();
+  assert.ok(!existsSync(join(copy, cache)));
+  assert.equal(realpathSync.native(join(source, cache)), realpathSync.native(dep));
+});
+
 test('拒绝错误版本、指向其他用户资料的目录以及已被替换的副本', t => {
   const { home, source, switchTo } = setup(t);
   for (const bad of [previous, '0.1.2', '../other', '1.0.0..2', '2.0.0-rc.01']) {

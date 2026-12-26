@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const source = join(import.meta.dirname, 'plugin');
@@ -12,16 +12,22 @@ const { name, version: pluginVersion } = readJson(join(source, 'package.json'));
 function install({ home, runtime, env }, profile, setting) {
   const tools = join(home, 'plugin-tools');
   mkdirSync(tools);
-  cpSync(source, join(tools, 'bundle'), { recursive: true });
+  cpSync(source, join(tools, 'package'), { recursive: true });
+  const archives = join(home, '.dsh', 'archives');
+  mkdirSync(archives, { recursive: true });
+  const archive = name + '-' + pluginVersion + '.tgz';
+  execFileSync(join(process.env.SystemRoot, 'System32/tar.exe'), ['-czf', join(archives, archive), 'package'], {
+    cwd: tools, env, timeout: 15000, windowsHide: true, stdio: 'pipe',
+  });
   const node = join(runtime, 'node', 'node.exe');
   const pnpm = join(runtime, 'node_modules', 'pnpm');
   const entry = join(pnpm, readJson(join(pnpm, 'package.json')).bin.pnpm);
   const bin = join(runtime, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
   writeFileSync(join(tools, 'pnpm.cmd'), '@echo off\r\n"%PLUGIN_NODE%" "%PLUGIN_PNPM%" %*\r\n');
-  const args = [bin, 'plugin', '--profile', 'web', 'add', 'file:./bundle', '--offline', '--ignore-scripts'];
+  const args = [bin, 'plugin', '--profile', 'web', 'add', 'file:./' + archive, '--offline', '--ignore-scripts'];
   try {
     execFileSync(node, args, {
-      cwd: tools, timeout: 90000, windowsHide: true, stdio: 'pipe',
+      cwd: archives, timeout: 90000, windowsHide: true, stdio: 'pipe',
       env: {
         ...env, PATH: tools + delimiter + (env.PATH ?? env.Path),
         PLUGIN_NODE: node, PLUGIN_PNPM: entry,
@@ -40,6 +46,9 @@ function installed(profile) {
   assert.ok(manifest.dependencies?.[name], '插件已从用户依赖中移除');
   assert.ok(manifest.dsh?.profile?.bundles?.includes(name), '插件未启用');
   const pkg = join(profile, 'node_modules', name);
+  const within = relative(realpathSync.native(profile), realpathSync.native(pkg));
+  assert.ok(within && !isAbsolute(within) && within !== '..' && !within.startsWith('..' + sep),
+    '测试插件必须从完整安装包解压，不能依赖外部开发目录');
   assert.equal(readJson(join(pkg, 'package.json')).version, pluginVersion);
   for (const file of ['index.mjs', 'cordis.patch.yml', 'session-check.mjs']) {
     assert.ok(readFileSync(join(pkg, file)).equals(readFileSync(join(source, file))), '已安装的插件内容发生变化');

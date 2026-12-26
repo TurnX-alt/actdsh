@@ -127,11 +127,9 @@ function main() {
     console.log('已确认社区推荐 ' + tag + '，上游发布标记保持不变');
     return;
   }
-  const examples = new Set(['0.1.0-rc.7', '0.1.0-rc.8', '0.1.3-alpha.2', '0.1.5-alpha.1', '0.2.3-alpha.4']);
-  const include = pr && process.env.DRAFT_PR === 'true' ? matrix.filter(item => examples.has(item.previous)) : matrix;
-  const outputs = { tag: plan.tag, version, windows, signature, matrix: JSON.stringify({ include }) };
+  const outputs = { tag: plan.tag, version, windows, signature, matrix: JSON.stringify({ include: matrix }) };
   for (const [key, value] of Object.entries(outputs)) appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n');
-  console.log(plan.tag, '历史来源', include.map(item => item.previous).join(', '));
+  console.log(plan.tag, '历史来源', matrix.map(item => item.previous).join(', '));
 }
 
 if (import.meta.main) main();

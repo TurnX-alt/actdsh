@@ -65,7 +65,18 @@ function identity(path) {
   return String(info.dev) + '/' + String(info.ino);
 }
 
-function copyProfile(source, temporary, published) {
+function generatedDependency(subpath, target, oldDir) {
+  if (!oldDir) return false;
+  const parts = subpath.split(sep);
+  if (parts[0] !== 'profiles' || parts[1] !== 'node_modules') return false;
+  if (parts.length !== (parts[2]?.startsWith('@') ? 4 : 3)) return false;
+  const relativeTarget = relative(join(oldDir, runtimePath), target);
+  if (isAbsolute(relativeTarget) || !relativeTarget.startsWith('node_modules' + sep)) return false;
+  const segments = relativeTarget.split(sep);
+  return segments.slice(segments.lastIndexOf('node_modules') + 1).join(sep) === parts.slice(2).join(sep);
+}
+
+function copyProfile(source, temporary, published, oldDir) {
   const directories = new Set();
   const links = [];
   function visit(subpath) {
@@ -77,6 +88,7 @@ function copyProfile(source, temporary, published) {
       const target = resolve(dirname(current), raw.replace(/^\\\\\?\\([A-Za-z]:\\)/, '$1'));
       const inside = relative(source, target);
       if (!inside || isAbsolute(inside) || inside === '..' || inside.startsWith('..' + sep)) {
+        if (generatedDependency(subpath, target, oldDir)) return;
         throw new Error('发现指向用户资料以外的链接，已中止复制');
       }
       links.push({ dest, inside });
@@ -98,7 +110,7 @@ function copyProfile(source, temporary, published) {
   }
 }
 
-export function prepareProfile(mode, source, previous, current) {
+export function prepareProfile(mode, source, previous, current, oldDir) {
   const target = profilePath('upgrade', source, previous, current);
   const selected = profilePath(mode, source, previous, current);
   const root = dirname(target);
@@ -111,7 +123,7 @@ export function prepareProfile(mode, source, previous, current) {
     const temp = mkdtempSync(root + '.tmp-');
     try {
       const copy = join(temp, '.dsh');
-      copyProfile(original, copy, target);
+      copyProfile(original, copy, target, oldDir);
       writeFileSync(join(temp, marker), binding(copy), { flag: 'wx', mode: 0o600 });
       if (lstatSync(root, { throwIfNoEntry: false })) throw new Error('目标已存在，已取消换版');
       renameSync(temp, root);
@@ -193,7 +205,7 @@ async function main() {
     phase = '检查进程';
     checkIdle(oldDir, newDir);
     phase = '准备资料';
-    const dataDir = prepareProfile(mode, source, previous, current);
+    const dataDir = prepareProfile(mode, source, previous, current, oldDir);
     phase = '启动应用';
     const version = rollback ? previous : current;
     console.log('启动 ' + version + (rollback ? '，使用旧版原资料。' : '，使用新版独立资料。'));

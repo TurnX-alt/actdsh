@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
     workflows: [桌面版发布]
     branches: [main]
@@ -82,7 +81,6 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          DRAFT_PR: ${{ github.event.pull_request.draft }}
           SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.release_run }}
         run: node shell/scripts/community-channel.mjs
 
