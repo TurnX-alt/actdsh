@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { communityRelease, promotionBody } from './lib/community.mjs';
 import { releaseAssets } from './lib/release-assets.mjs';
 import { compareVersions, parseVersion } from './lib/version-line.mjs';
@@ -104,6 +104,16 @@ function main() {
     Date.parse(release.published_at) <= Date.parse(job.completed_at))) throw new Error('发行时间与发布任务不符');
   if (!pr && body === release.body) {
     console.log('此版本已经晋级');
+    return;
+  }
+  if (process.argv[2] === 'preview') {
+    if (signature !== CHECKED_SIGNATURE) throw new Error('候选包与待验收的快照不一致');
+    const path = new URL('../../panel/public/verification.json', import.meta.url);
+    const snapshot = JSON.parse(readFileSync(path, 'utf8'));
+    snapshot.community = communityRelease([{ ...release, body }]);
+    if (!snapshot.community) throw new Error('候选社区推荐不可读');
+    writeFileSync(path, JSON.stringify(snapshot));
+    console.log('已生成候选推荐的临时快照', snapshot.community.tag);
     return;
   }
   if (process.argv[2] === 'publish') {

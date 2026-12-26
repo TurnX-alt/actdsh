@@ -49,13 +49,13 @@ function installed(profile) {
 
 export function preparePlugin(ctx) {
   const { home, workspace, env, version, stage, state } = ctx;
-  const profile = join(home, '.dsh', 'profiles', 'web');
+  const profile = join(ctx.dataDir, 'profiles', 'web');
   if (stage === 'before') {
     assert.ok(!state.plugin && !existsSync(join(profile, 'package.json')), '插件验收需要全新的用户目录');
     const setting = randomUUID();
     install(ctx, profile, setting);
     state.plugin = { setting, spec: installed(profile) };
-  } else {
+  } else if (stage !== 'upgrade') {
     assert.equal(installed(profile), state.plugin.spec);
   }
   const nonce = randomUUID();
@@ -63,7 +63,7 @@ export function preparePlugin(ctx) {
   env.ACTDSH_PLUGIN_PROBE = JSON.stringify({ stage, home, workspace, version, nonce });
 }
 
-export async function checkPlugin({ home, runtime, stage, state }) {
+export async function checkPlugin({ home, dataDir, runtime, stage, state }) {
   const { nonce, setting, spec } = state.plugin;
   const prefix = join(home, 'plugin-' + nonce);
   const limit = Date.now() + 20000;
@@ -74,7 +74,7 @@ export async function checkPlugin({ home, runtime, stage, state }) {
   assert.equal(activation.stage, stage);
   assert.equal(activation.setting, setting, '用户插件设置未恢复');
   assert.equal(realpathSync.native(activation.executable).toLowerCase(), realpathSync.native(join(runtime, 'node', 'node.exe')).toLowerCase());
-  assert.equal(installed(join(home, '.dsh', 'profiles', 'web')), spec);
+  assert.equal(installed(join(dataDir, 'profiles', 'web')), spec);
   writeFileSync(prefix + '.ready', '', { flag: 'wx' });
   console.log(stage, name, pluginVersion, '已加载，用户设置保持一致，PID', activation.pid);
 }

@@ -4,7 +4,7 @@ import { community, repo, runUrl } from "@/data/verification";
 
 export function CommunityRelease() {
   return (
-    <section aria-label="社区稳定版" className="flex flex-col gap-4">
+    <section id="community" aria-label="社区稳定版" className="flex flex-col gap-4">
       <h2 className="text-base font-medium text-muted-foreground">社区稳定版</h2>
       {!community ? (
         <p className="text-sm text-muted-foreground">

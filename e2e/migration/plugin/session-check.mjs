@@ -3,18 +3,17 @@ import { get } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-async function authenticate(credentials, request, nonce) {
-  const ref = 'ACTDSH_RELEASE_TEST_KEY';
-  if (request.seed) {
+async function authenticate(credentials, request, nonce, name, ref, entry) {
+  if (entry) {
     if ((await credentials.describe(ref)).configured) throw new Error('测试凭据已存在');
-    await credentials.set(ref, request.seed.credential);
+    await credentials.set(ref, entry.credential);
   }
   const info = await credentials.describe(ref);
   const key = await credentials.resolve(ref);
   if (!info.configured || info.source !== 'file' || key?.source !== 'file') throw new Error('测试凭据未从文件恢复');
   await new Promise((resolve, reject) => {
     get({
-      hostname: '127.0.0.1', port: request.port, path: '/' + nonce, agent: false,
+      hostname: '127.0.0.1', port: request.port, path: '/' + nonce + '/' + name, agent: false,
       headers: { authorization: 'Bearer ' + key.value }, signal: AbortSignal.timeout(5000),
     }, response => {
       response.resume();
@@ -24,15 +23,15 @@ async function authenticate(credentials, request, nonce) {
   });
 }
 
-function recordMessage(session, seed) {
-  session.append('turn/start', { turn: 1 });
-  session.append('step/start', { turn: 1, step: 1 });
+function recordMessage(session, seed, turn) {
+  session.append('turn/start', { turn });
+  session.append('step/start', { turn, step: 1 });
   session.append('user/message', {
     id: seed.messageId, role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: seed.message }],
   }, { surfaceOp: 'append' });
-  session.append('step/end', { turn: 1, step: 1 });
-  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  session.append('step/end', { turn, step: 1 });
+  session.append('turn/end', { turn, reason: { kind: 'completed' } });
 }
 
 export async function verifySession(ctx, { home, workspace, stage, nonce }) {
@@ -46,7 +45,14 @@ export async function verifySession(ctx, { home, workspace, stage, nonce }) {
     unlinkSync(prefix + '.request');
     if ((stage === 'before') !== Boolean(request.seed)) throw new Error('阶段与输入不符');
     phase = 'credential';
-    await authenticate(ctx.get('credentials'), request, nonce);
+    const credentials = ctx.get('credentials');
+    await authenticate(credentials, request, nonce, 'original', 'ACTDSH_RELEASE_TEST_KEY', request.seed);
+    const added = 'ACTDSH_UPGRADED_TEST_KEY';
+    if (stage === 'upgrade' || stage === 'resume') {
+      await authenticate(credentials, request, nonce, 'added', added, request.added);
+    } else if ((await credentials.describe(added)).configured) {
+      throw new Error('旧版不能读取新版新建凭据');
+    }
     phase = 'agent';
     const agents = ctx.get('agents');
     const titles = ctx.get('sessionTitle');
@@ -64,8 +70,9 @@ export async function verifySession(ctx, { home, workspace, stage, nonce }) {
         phase = 'title';
         titles.rename(session, seed.title);
         phase = 'message';
-        recordMessage(session, seed);
+        recordMessage(session, seed, 1);
       }
+      if (stage === 'upgrade') recordMessage(session, request.added, 2);
       phase = 'flush';
       await ctx.get('sessions').flush(session);
       phase = 'workspace';
