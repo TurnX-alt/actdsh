@@ -22,8 +22,16 @@ using System.Runtime.InteropServices;
 public static class PortableWindow {
     [StructLayout(LayoutKind.Sequential)]
     public struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Bounds { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int mode);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Bounds bounds);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref Point point);
@@ -36,13 +44,34 @@ public static class PortableWindow {
     public static void Click(int owner, int x, int y) {
         var point = new Point { X = x, Y = y };
         var hwnd = WindowFromPoint(point);
-        int pid;
-        GetWindowThreadProcessId(hwnd, out pid);
-        if (pid != owner || !ScreenToClient(hwnd, ref point)) throw new InvalidOperationException("Unexpected window at menu position");
+        if (!IsOwner(hwnd, owner) || !ScreenToClient(hwnd, ref point)) throw new InvalidOperationException("Unexpected window at menu position");
+        SetCursorPos(x, y);
         var pos = new IntPtr((point.Y << 16) | (point.X & 65535));
         if (!PostMessage(hwnd, 0x0200, IntPtr.Zero, pos) ||
             !PostMessage(hwnd, 0x0201, new IntPtr(1), pos) ||
             !PostMessage(hwnd, 0x0202, IntPtr.Zero, pos)) throw new InvalidOperationException("Window did not receive input");
+    }
+    public static void SelectCommand(IntPtr main, int owner, bool rollback) {
+        double scale = GetDpiForWindow(main) / 96.0;
+        var point = new Point { X = (int)(223 * scale), Y = (int)(11 * scale) };
+        if (!ClientToScreen(main, ref point) || GetAncestor(WindowFromPoint(point), 2) != main)
+            throw new InvalidOperationException("The application menu is not in front");
+        Click(owner, point.X, point.Y);
+        point.Y += (int)(28 * scale);
+        for (int i = 0; i < 40; i++) {
+            System.Threading.Thread.Sleep(100);
+            IntPtr popup = GetAncestor(WindowFromPoint(point), 2);
+            if (popup == main || !IsOwner(popup, owner) || !GetWindowRect(popup, out Bounds bounds)) continue;
+            int height = bounds.Bottom - bounds.Top;
+            int width = bounds.Right - bounds.Left;
+            Console.WriteLine($"Menu popup {width} x {height}, scale {scale}");
+            if (height < 45 * scale || height > 130 * scale || width < 120 * scale)
+                throw new InvalidOperationException("Unexpected version menu dimensions");
+            int row = rollback ? 5 : 3;
+            Click(owner, bounds.Left + width / 2, bounds.Top + height * row / 6);
+            return;
+        }
+        throw new InvalidOperationException("The version menu did not open");
     }
 }
 '@
@@ -90,7 +119,11 @@ function Write-PortableSummary($Controls) {
 }
 
 $deadline = [DateTime]::UtcNow.AddSeconds(50)
-if ($Kind -eq 'menu') { [void][PortableWindow]::SetForegroundWindow($app.MainWindowHandle) }
+if ($Kind -eq 'menu') {
+    [void][PortableWindow]::ShowWindowAsync($app.MainWindowHandle, 3)
+    [void][PortableWindow]::SetForegroundWindow($app.MainWindowHandle)
+    Start-Sleep -Milliseconds 800
+}
 $names = if ($Kind -eq 'menu') { @("版本 $Expected", $Label) } else { @($Label) }
 foreach ($name in $names) {
     $reported = $false
@@ -102,6 +135,11 @@ foreach ($name in $names) {
                 $reported = $true
             }
             $target = Find-PortableControl $controls $name
+            if (!$target -and $Kind -eq 'menu' -and $name -eq "版本 $Expected" -and $controls.Count -le 1) {
+                if ($Label -notin @('检查更新（含预发布版）…', '回滚到上一版…')) { throw 'Unexpected menu command' }
+                [PortableWindow]::SelectCommand($app.MainWindowHandle, $app.Id, $Label -eq '回滚到上一版…')
+                return
+            }
             if ($target) {
                 Write-Host "Selected $name $($target.Current.ControlType.ProgrammaticName)"
                 if ($Kind -eq 'button') {

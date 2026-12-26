@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,10 +49,10 @@ async function launch(version) {
   for (const path of [ready, log]) rmSync(path, { force: true });
   const window = action => execFileSync('pwsh.exe', [
     '-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'windows-menu.ps1'),
-    '-Executable', executable, '-Action', action, '-TimeoutSeconds', '90',
+    '-Executable', executable, '-Action', action, '-TimeoutSeconds', '90', '-ExpectedPid', String(child.pid),
   ], { encoding: 'utf8', windowsHide: true, timeout: 110000 });
   const child = spawn(executable, ['--user-data-dir=' + profile], {
-    cwd: dir, stdio: 'ignore',
+    cwd: dir, stdio: ['ignore', 'ignore', 'pipe'],
     env: {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
         /^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|LANG)$/i.test(key))),
@@ -59,6 +60,7 @@ async function launch(version) {
       TEMP: home, TMP: home, ACTDSH_READY_FILE: ready,
     },
   });
+  child.stderr.resume();
   try {
     const url = await waitForService(child, version);
     if (process.env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + url);
@@ -77,6 +79,8 @@ async function launch(version) {
       writeFileSync(join(skill, 'SKILL.md'), contents, { flag: 'wx' });
     }
     window('close');
+    const [code, signal] = await once(child, 'exit', { signal: AbortSignal.timeout(30000) });
+    assert.equal(code, 0, '发行包退出异常 ' + (signal ?? code));
     window('closed');
     assert.ok(readFileSync(identity).equals(initialId), '用户标识变更');
     assert.ok(readFileSync(join(skill, 'SKILL.md'), 'utf8') === contents, '用户技能变更');
