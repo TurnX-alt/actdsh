@@ -144,15 +144,22 @@ function Select-RenderedCommand($Popup) {
         $dc = $canvas.GetHdc()
         try { [void][PortableWindow]::PrintWindow($Popup, $dc, 2) } finally { $canvas.ReleaseHdc($dc) }
         $rows = @(Get-MenuTextRows $image)
-        if ($rows.Count -ne 3) {
+        if ($rows.Count -notin 3, 4) {
             $canvas.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $image.Size)
             $rows = @(Get-MenuTextRows $image)
         }
         Write-Host "Rendered menu $width x $height text rows $($rows -join ', ')"
-        if ($rows.Count -ne 3 -or [Math]::Abs($rows[0] + $rows[2] - 2 * $rows[1]) -gt 4) {
-            throw 'Cannot identify the three version menu commands'
+        if ($rows.Count -notin 3, 4) { throw 'Cannot identify the version menu commands' }
+        for ($i = 2; $i -lt $rows.Count; $i++) {
+            if ([Math]::Abs($rows[$i-2] + $rows[$i] - 2 * $rows[$i-1]) -gt 4) { throw 'Uneven menu rows' }
         }
-        $index = if ($Label -eq '回滚到上一版…') { 2 } else { 1 }
+        $index = switch ($Label) {
+            '检查更新（含预发布版）…' { 1 }
+            '回滚到上一版…' { 2 }
+            '检查社区稳定版更新…' { 3 }
+            default { throw 'Unexpected menu command' }
+        }
+        if ($index -ge $rows.Count) { throw 'Missing menu command' }
         [PortableWindow]::Click($app.Id, $rect.Left + $width / 2, $rect.Top + $rows[$index])
     } finally {
         $canvas.Dispose()
@@ -178,7 +185,7 @@ foreach ($name in $names) {
             }
             $target = Find-PortableControl $controls $name
             if (!$target -and $Kind -eq 'menu' -and $name -eq "版本 $Expected" -and $controls.Count -le 1) {
-                if ($Label -notin @('检查更新（含预发布版）…', '回滚到上一版…')) { throw 'Unexpected menu command' }
+                if ($Label -notin @('检查更新（含预发布版）…', '回滚到上一版…', '检查社区稳定版更新…')) { throw 'Unexpected menu command' }
                 $popup = [PortableWindow]::OpenPopup($app.MainWindowHandle, $app.Id)
                 Start-Sleep -Milliseconds 600
                 $options = [System.Windows.Automation.AutomationElement]::FromHandle($popup).FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)

@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { findCommunity } from '../../shell/scripts/lib/community.mjs';
+import { compareVersions } from '../../shell/scripts/lib/version-line.mjs';
 
 const exec = promisify(execFile);
 
@@ -44,6 +46,9 @@ test('取消预发布更新后再安装，从新版回滚并保留用户资料',
   const releases = await (await request.get('https://api.github.com/repos/TurnX-alt/actdsh/releases?per_page=100')).json();
   const release = releases.find((entry: { tag_name: string; draft: boolean }) => !entry.draft && entry.tag_name.startsWith('dsh-v'));
   const after = release.tag_name.slice(5);
+  if (process.env.ACTDSH_CANDIDATE && process.env.ACTDSH_CANDIDATE !== after) throw new Error('候选发行版本已经改变');
+  const stable = await findCommunity(async (page: number) => page === 1 ? releases :
+    (await request.get('https://api.github.com/repos/TurnX-alt/actdsh/releases?per_page=100&page=' + page)).json());
   if (!/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(after) || after === before) throw new Error('需要一个不同的目标版本');
   const next = join(dirname(old), 'actdsh-' + after);
   if (existsSync(next)) throw new Error('升级目标路径必须为空');
@@ -70,6 +75,18 @@ test('取消预发布更新后再安装，从新版回滚并保留用户资料',
     const [session] = browser.tabs();
     await browser.newTab();
     await session.close();
+    await test.step('检查独立社区推荐及上游状态，关闭后保留原版', async () => {
+      await choose(old, 'menu', '检查社区稳定版更新…', before);
+      await observe(old, 'dialog');
+      if (stable && compareVersions(stable.tag.slice(5), before) > 0) {
+        const origin = stable.prerelease ? '上游预发布版' : '上游正式版';
+        await choose(old, 'button', '取消', '下载社区稳定版 ' + stable.tag.slice(5) + '（' + origin + '）');
+      } else {
+        await choose(old, 'button', '关闭', stable ? '没有更新的社区稳定版' : '暂无社区稳定版');
+      }
+      expect((await observe(old, 'window')).pid).toBe(initial.pid);
+      expect(!existsSync(next) && stored()).toBe(true);
+    });
     const cancelled = await test.step('打开版本菜单，检查含预发布版的更新，先取消', async () => {
       await choose(old, 'menu', '检查更新（含预发布版）…', before);
       const prompt = await observe(old, 'dialog');

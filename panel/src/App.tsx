@@ -3,6 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { StatusBanner } from "@/components/panel/StatusBanner";
 import { ReleaseStatus } from "@/components/panel/ReleaseStatus";
+import { CommunityRelease } from "@/components/panel/CommunityRelease";
 import { ChannelsSection } from "@/components/panel/ChannelsSection";
 import { DriftTimeline } from "@/components/panel/DriftTimeline";
 import { Sha512Gate } from "@/components/panel/Sha512Gate";
@@ -38,6 +39,7 @@ function App() {
 
           <main className="flex flex-col gap-10">
             <StatusBanner />
+            <CommunityRelease />
             <ReleaseStatus />
             <ChannelsSection />
             <DriftTimeline />
