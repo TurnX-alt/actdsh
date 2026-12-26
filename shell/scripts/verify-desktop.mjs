@@ -10,8 +10,10 @@ import { extract } from './prepare-runtime.mjs';
 
 const root = join(import.meta.dirname, '..', '..');
 const ubuntuProfile = process.argv.includes('--ubuntu-profile');
-const dist = process.argv.slice(2).find((arg) => arg !== '--ubuntu-profile') ?? join(root, 'shell', 'dist');
+const upgrade = process.argv.includes('--upgrade');
+const dist = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? join(root, 'shell', 'dist');
 const windows = process.platform === 'win32';
+if (upgrade && !windows) throw new Error('版本菜单仅在 Windows 便携版可用');
 const target = windows ? 'windows-x64' : 'linux-x64';
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const { tag } = readJson(join(dist, 'upstream-versions-' + target + '.json'));
@@ -110,7 +112,7 @@ try {
     throw new Error('归档中 dsh 的版本与构建清单不一致');
   }
   unloadProfile = loadProfile();
-  desktop = spawn(executable, ['--user-data-dir=' + userData], {
+  desktop = spawn(executable, ['--user-data-dir=' + userData, ...(upgrade ? ['--force-renderer-accessibility'] : [])], {
     cwd: app, env, stdio: ['ignore', 'ignore', 'pipe'], detached: !windows,
   });
   desktop.stderr.setEncoding('utf8');
@@ -126,12 +128,15 @@ try {
   if (process.env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + url);
   checkShim();
   tests = spawn(windows ? 'cmd.exe' : 'npm',
-    [...(windows ? ['/d', '/c', 'npm'] : []), '--prefix', 'e2e', 'run', 'desktop'], {
-      cwd: root, env: { ...process.env, ACTDSH_READY_URL: url }, stdio: 'inherit', detached: !windows,
+    [...(windows ? ['/d', '/c', 'npm'] : []), '--prefix', 'e2e', 'run', upgrade ? 'upgrade' : 'desktop'], {
+      cwd: root, stdio: 'inherit', detached: !windows,
+      env: { ...process.env, ACTDSH_READY_URL: url, ...(upgrade ? {
+        ACTDSH_UPGRADE_HOME: home, ACTDSH_UPGRADE_SOURCE: app,
+      } : {}) },
     });
-  const [code] = await once(tests, 'exit', { signal: AbortSignal.timeout(300000) });
-  if (code !== 0 || !running(desktop)) throw new Error('桌面成品界面验收未通过');
-  console.log(target + ' ' + tag + ' 启动、界面和插件管理器验证通过');
+  const [code] = await once(tests, 'exit', { signal: AbortSignal.timeout(upgrade ? 6060000 : 300000) });
+  if (code !== 0 || (upgrade ? running(desktop) : !running(desktop))) throw new Error('桌面成品界面验收未通过');
+  console.log(target + ' ' + tag + (upgrade ? ' 升级及回滚验证通过' : ' 启动、界面和插件管理器验证通过'));
 } finally {
   try {
     await Promise.all([stop(tests), stop(desktop)]);

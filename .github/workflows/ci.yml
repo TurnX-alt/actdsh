@@ -49,3 +49,53 @@ jobs:
     with:
       tag: dsh-v0.4.0-alpha.2
       version: 0.4.0-alpha.2
+
+  released:
+    name: Windows 公开发行包手动换版与回退
+    needs: shell-gates
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: 安装验收工具
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix e2e
+          npm --prefix e2e run browser
+      - name: 校验并交替启动两个发行包
+        run: node e2e/verify-releases.mjs
+
+  upgrade:
+    name: Windows 跨版本升级与回滚
+    needs: shell-gates
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - name: 用旧版上游依赖构建起点包
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: '3'
+        run: node shell/scripts/package-desktop.mjs dsh-v0.4.0-alpha.1
+      - name: 安装验收工具
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix e2e
+          npm --prefix e2e run browser
+      - name: 经版本菜单升级到已发布版本并回滚
+        env:
+          ACTDSH_MENU_RUNNER: ${{ runner.environment }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: node shell/scripts/verify-desktop.mjs --upgrade

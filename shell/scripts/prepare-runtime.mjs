@@ -36,7 +36,7 @@ export function extract(archive, destination, strip = 0) {
 export async function verifyDigest(archive, expected) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(archive)) hash.update(chunk);
-  if (hash.digest('hex') !== expected) throw new Error('Node 发行包 SHA-256 不匹配');
+  if (hash.digest('hex') !== expected) throw new Error('发行包 SHA-256 不匹配');
 }
 
 export async function prepareRuntime(runtime) {

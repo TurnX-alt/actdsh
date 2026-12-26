@@ -4,16 +4,18 @@ import type { E2EConfig } from 'e2e';
 
 const desktop = process.env.ACTDSH_READY_URL;
 const explore = process.env.npm_lifecycle_event === 'explore';
+const script = process.env.npm_lifecycle_event;
+const suite = script === 'upgrade' || script === 'released' ? script : desktop ? 'desktop' : 'panel';
 
 export default {
-  tests: desktop ? 'tests/desktop.e2e.ts' : 'tests/panel.e2e.ts',
+  tests: 'tests/' + suite + '.e2e.ts',
   workers: 1,
-  output: desktop ? '.e2e/desktop' : '.e2e/panel',
+  output: '.e2e/' + suite,
   retries: 0,
   timeout: explore ? 300000 : 90000,
   actionTimeout: 45000,
   targets: [{
-    name: desktop ? 'desktop' : 'panel',
+    name: suite,
     engine: web({ locale: 'en-US' }),
     app: desktop ? { url: new URL(desktop).origin } : {
       url: 'http://127.0.0.1:0/actdsh/',
