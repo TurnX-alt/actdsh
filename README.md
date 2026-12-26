@@ -37,9 +37,12 @@ Linux 或没有 **版本** 菜单的 Windows 旧版可从 Releases 下载新版�
 
 ### 跨版本验证
 
-[Windows 升级与回滚检查](.github/workflows/ci.yml)使用当前桌面壳和上游 `0.4.0-alpha.1` 构建起点包，目标是从 GitHub 下载的实际发行包。起点包仅供测试。检查覆盖取消下载、确认升级、从新版回滚，以及应用版本、进程切换和隔离用户目录中的技能文件与用户标识。结果见对应 PR 的检查记录。
+[Windows 换版检查](.github/workflows/ci.yml)分两条路径，结果见对应 PR 的检查记录。
 
-在独立 Windows 测试账户中，可对上述起点包运行 `node shell/scripts/verify-desktop.mjs <成品目录> --upgrade`。目录须同时包含 ZIP 和 Windows 构建清单。先按[面板测试说明](panel/README.md#检查构建产物)安装浏览器测试依赖。本地运行时跟随提示操作版本菜单，托管 Windows 任务会自动操作。不要在个人日常使用的账户上做回滚演练。
+- [手动换版](https://github.com/TurnX-alt/actdsh/actions/runs/51949063510/job/160616797963)使用两个公开 ZIP。先核对 SHA-256，再从 `0.2.3-alpha.4` 切到 `0.4.0-alpha.2`，最后重新打开旧版。三次启动都检查窗口版本、插件页、正常退出、用户标识和技能文件。
+- 菜单升级使用当前桌面壳和上游 `0.4.0-alpha.1` 构建仅供测试的起点包，目标是从 GitHub 下载的实际发行包。检查覆盖下载前取消、确认升级、从新版回滚，以及应用版本、进程切换和隔离用户目录中的技能文件与用户标识。
+
+如需复核，请在独立 Windows 测试账户中按[面板测试说明](panel/README.md#检查构建产物)安装浏览器测试依赖。运行 `node e2e/verify-releases.mjs` 可下载并验证两份公开发行包。验证菜单时，对上述起点包运行 `node shell/scripts/verify-desktop.mjs <成品目录> --upgrade`，目录须同时包含 ZIP 和 Windows 构建清单。本地运行时跟随提示操作版本菜单，托管 Windows 任务会自动操作。
 
 ## <img src="assets/icons/shield-check-light.svg#gh-light-mode-only" alt="" width="16" height="16" /><img src="assets/icons/shield-check-dark.svg#gh-dark-mode-only" alt="" width="16" height="16" /> 如何核对发行记录
 

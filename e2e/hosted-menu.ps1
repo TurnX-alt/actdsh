@@ -15,7 +15,7 @@ if ((Split-Path -Parent $homePath) -ne $env:RUNNER_TEMP -or (Split-Path -Leaf $h
     throw '窗口路径不属于当前验收目录'
 }
 
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -28,7 +28,8 @@ public static class PortableWindow {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int mode);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Bounds bounds);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Bounds bounds);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr canvas, uint flags);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -51,7 +52,7 @@ public static class PortableWindow {
             !PostMessage(hwnd, 0x0201, new IntPtr(1), pos) ||
             !PostMessage(hwnd, 0x0202, IntPtr.Zero, pos)) throw new InvalidOperationException("Window did not receive input");
     }
-    public static void SelectCommand(IntPtr main, int owner, bool rollback) {
+    public static IntPtr OpenPopup(IntPtr main, int owner) {
         double scale = GetDpiForWindow(main) / 96.0;
         var point = new Point { X = (int)(223 * scale), Y = (int)(11 * scale) };
         if (!ClientToScreen(main, ref point) || GetAncestor(WindowFromPoint(point), 2) != main)
@@ -61,15 +62,7 @@ public static class PortableWindow {
         for (int i = 0; i < 40; i++) {
             System.Threading.Thread.Sleep(100);
             IntPtr popup = GetAncestor(WindowFromPoint(point), 2);
-            if (popup == main || !IsOwner(popup, owner) || !GetWindowRect(popup, out Bounds bounds)) continue;
-            int height = bounds.Bottom - bounds.Top;
-            int width = bounds.Right - bounds.Left;
-            Console.WriteLine($"Menu popup {width} x {height}, scale {scale}");
-            if (height < 45 * scale || height > 130 * scale || width < 120 * scale)
-                throw new InvalidOperationException("Unexpected version menu dimensions");
-            int row = rollback ? 5 : 3;
-            Click(owner, bounds.Left + width / 2, bounds.Top + height * row / 6);
-            return;
+            if (popup != main && IsOwner(popup, owner)) return popup;
         }
         throw new InvalidOperationException("The version menu did not open");
     }
@@ -118,6 +111,55 @@ function Write-PortableSummary($Controls) {
     }
 }
 
+function Get-MenuTextRows($Image) {
+    $start = $last = -10
+    $left = [int]($Image.Width * 0.25)
+    $right = $Image.Width - $left
+    for ($y = 0; $y -lt $Image.Height; $y++) {
+        $edges = 0
+        $previous = $Image.GetPixel($left, $y).G
+        for ($x = $left + 1; $x -lt $right; $x++) {
+            $value = $Image.GetPixel($x, $y).G
+            if ([Math]::Abs([int]$value - $previous) -gt 14) { $edges++ }
+            $previous = $value
+        }
+        if ($edges -lt 6) { continue }
+        if ($y - $last -gt 3) {
+            if ($last - $start -ge 3) { [int](($start + $last) / 2) }
+            $start = $y
+        }
+        $last = $y
+    }
+    if ($last - $start -ge 3) { [int](($start + $last) / 2) }
+}
+
+function Select-RenderedCommand($Popup) {
+    $rect = [PortableWindow+Bounds]::new()
+    if (![PortableWindow]::GetWindowRect($Popup, [ref]$rect)) { throw 'Menu is no longer visible' }
+    $width = $rect.Right - $rect.Left
+    $height = $rect.Bottom - $rect.Top
+    $image = [Drawing.Bitmap]::new($width, $height)
+    $canvas = [Drawing.Graphics]::FromImage($image)
+    try {
+        $dc = $canvas.GetHdc()
+        try { [void][PortableWindow]::PrintWindow($Popup, $dc, 2) } finally { $canvas.ReleaseHdc($dc) }
+        $rows = @(Get-MenuTextRows $image)
+        if ($rows.Count -ne 3) {
+            $canvas.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $image.Size)
+            $rows = @(Get-MenuTextRows $image)
+        }
+        Write-Host "Rendered menu $width x $height text rows $($rows -join ', ')"
+        if ($rows.Count -ne 3 -or [Math]::Abs($rows[0] + $rows[2] - 2 * $rows[1]) -gt 4) {
+            throw 'Cannot identify the three version menu commands'
+        }
+        $index = if ($Label -eq '回滚到上一版…') { 2 } else { 1 }
+        [PortableWindow]::Click($app.Id, $rect.Left + $width / 2, $rect.Top + $rows[$index])
+    } finally {
+        $canvas.Dispose()
+        $image.Dispose()
+    }
+}
+
 $deadline = [DateTime]::UtcNow.AddSeconds(50)
 if ($Kind -eq 'menu') {
     [void][PortableWindow]::ShowWindowAsync($app.MainWindowHandle, 3)
@@ -137,7 +179,16 @@ foreach ($name in $names) {
             $target = Find-PortableControl $controls $name
             if (!$target -and $Kind -eq 'menu' -and $name -eq "版本 $Expected" -and $controls.Count -le 1) {
                 if ($Label -notin @('检查更新（含预发布版）…', '回滚到上一版…')) { throw 'Unexpected menu command' }
-                [PortableWindow]::SelectCommand($app.MainWindowHandle, $app.Id, $Label -eq '回滚到上一版…')
+                $popup = [PortableWindow]::OpenPopup($app.MainWindowHandle, $app.Id)
+                Start-Sleep -Milliseconds 600
+                $options = [System.Windows.Automation.AutomationElement]::FromHandle($popup).FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)
+                $choice = Find-PortableControl $options $Label
+                if ($choice) {
+                    $rect = $choice.Current.BoundingRectangle
+                    [PortableWindow]::Click($app.Id, $rect.X + $rect.Width / 2, $rect.Y + $rect.Height / 2)
+                } else {
+                    Select-RenderedCommand $popup
+                }
                 return
             }
             if ($target) {
