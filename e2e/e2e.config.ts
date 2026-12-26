@@ -6,6 +6,7 @@ const desktop = process.env.ACTDSH_READY_URL;
 const explore = process.env.npm_lifecycle_event === 'explore';
 
 export default {
+  tests: desktop ? 'tests/desktop.e2e.ts' : 'tests/panel.e2e.ts',
   workers: 1,
   output: desktop ? '.e2e/desktop' : '.e2e/panel',
   retries: 0,

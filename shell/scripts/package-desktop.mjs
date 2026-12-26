@@ -44,5 +44,13 @@ copyFileSync(join(shell, 'build', 'icon.png'), join(shell, 'icon.png'));
 console.log('打包 ' + target);
 execFileSync(process.execPath, [
   'node_modules/electron-builder/cli.js', '--publish', 'never', '--x64', '-c.extraMetadata.version=' + version,
+  ...(windows ? [] : ['--dir']),
 ], common);
+if (!windows) {
+  const archive = 'actdsh-linux-x64-' + version + '.tar.gz';
+  copyFileSync(join(shell, 'actdsh.apparmor'), join(shell, 'dist', 'linux-unpacked', 'actdsh.apparmor'));
+  console.log('压缩 Linux 便携包 ' + archive);
+  execFileSync('tar', ['--transform=s,^linux-unpacked,actdsh,', '-czf', archive, 'linux-unpacked'],
+    { ...common, cwd: join(shell, 'dist') });
+}
 copyFileSync(manifest, join(shell, 'dist', 'upstream-versions-' + target + '.json'));

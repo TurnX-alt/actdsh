@@ -1,0 +1,6 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile actdsh "/opt/actdsh/actdsh" flags=(unconfined) {
+  userns,
+}

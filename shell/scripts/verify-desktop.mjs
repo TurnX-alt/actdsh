@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,7 +9,8 @@ import { parseVersion } from './lib/version-line.mjs';
 import { extract } from './prepare-runtime.mjs';
 
 const root = join(import.meta.dirname, '..', '..');
-const dist = process.argv[2] ?? join(root, 'shell', 'dist');
+const ubuntuProfile = process.argv.includes('--ubuntu-profile');
+const dist = process.argv.slice(2).find((arg) => arg !== '--ubuntu-profile') ?? join(root, 'shell', 'dist');
 const windows = process.platform === 'win32';
 const target = windows ? 'windows-x64' : 'linux-x64';
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -33,6 +34,22 @@ const env = {
 
 function running(child) {
   return child?.pid && child.exitCode === null && child.signalCode === null;
+}
+
+function loadProfile() {
+  const restriction = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns';
+  if (!ubuntuProfile || !existsSync(restriction) || readFileSync(restriction, 'utf8').trim() !== '1') return;
+  if (process.env.GITHUB_ACTIONS !== 'true' || !/^\/tmp\/actdsh-[a-zA-Z0-9]+$/.test(home)) {
+    throw new Error('临时配置只适用于托管的 Ubuntu 验收目录');
+  }
+  const profile = readFileSync(join(app, 'actdsh.apparmor'), 'utf8');
+  if (profile !== readFileSync(join(root, 'shell', 'actdsh.apparmor'), 'utf8')) throw new Error('AppArmor 配置不匹配');
+  const path = join(home, 'profile.apparmor');
+  writeFileSync(path, profile.replace('/opt/actdsh/actdsh', executable).replace('profile actdsh ', 'profile actdsh-' + process.pid + ' '));
+  const apply = (mode) => execFileSync('sudo', ['-n', 'apparmor_parser', mode, path], { timeout: 15000, stdio: 'inherit' });
+  apply('-a');
+  console.log('已为临时目录的桌面程序加载包内 AppArmor 用户命名空间配置');
+  return () => apply('-R');
 }
 
 async function stop(child) {
@@ -66,7 +83,7 @@ function checkShim() {
 async function waitReady(child) {
   const limit = Date.now() + 240000;
   while (Date.now() < limit) {
-    if (!running(child)) throw new Error('桌面应用在加载完成前退出');
+    if (!running(child)) throw new Error('桌面应用在加载完成前退出 ' + (child.signalCode ?? child.exitCode));
     if (existsSync(ready)) {
       const value = readFileSync(ready, 'utf8');
       if (value.endsWith('\n')) {
@@ -84,6 +101,7 @@ async function waitReady(child) {
 
 let desktop;
 let tests;
+let unloadProfile;
 try {
   console.log('从归档启动 ' + archive);
   extract(join(dist, archive), app, windows ? 0 : 1);
@@ -91,8 +109,17 @@ try {
   if (readJson(join(runtime, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')).version !== tag) {
     throw new Error('归档中 dsh 的版本与构建清单不一致');
   }
+  unloadProfile = loadProfile();
   desktop = spawn(executable, ['--user-data-dir=' + userData], {
-    cwd: app, env, stdio: 'ignore', detached: !windows,
+    cwd: app, env, stdio: ['ignore', 'ignore', 'pipe'], detached: !windows,
+  });
+  desktop.stderr.setEncoding('utf8');
+  desktop.stderr.on('data', (text) => {
+    for (const line of text.split(/\r?\n/)) {
+      if (/FATAL:|[Ss]andbox|[Nn]amespace|shared libraries|DISPLAY|X server/.test(line) && !/https?:|token|key=|secret/i.test(line)) {
+        console.error('Electron · ' + line.slice(0, 360));
+      }
+    }
   });
   await once(desktop, 'spawn');
   const url = await waitReady(desktop);
@@ -106,6 +133,10 @@ try {
   if (code !== 0 || !running(desktop)) throw new Error('桌面成品界面验收未通过');
   console.log(target + ' ' + tag + ' 启动、界面和插件管理器验证通过');
 } finally {
-  await Promise.all([stop(tests), stop(desktop)]);
-  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  try {
+    await Promise.all([stop(tests), stop(desktop)]);
+  } finally {
+    unloadProfile?.();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }
 }

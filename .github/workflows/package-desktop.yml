@@ -55,7 +55,7 @@ jobs:
       - name: 用户视角验证（启动产物、界面与 pnpm）
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a node shell/scripts/verify-desktop.mjs
+            xvfb-run -a node shell/scripts/verify-desktop.mjs --ubuntu-profile
           else
             node shell/scripts/verify-desktop.mjs
           fi
