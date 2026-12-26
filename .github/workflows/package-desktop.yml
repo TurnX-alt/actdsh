@@ -1,0 +1,72 @@
+name: 桌面版打包与验收
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 构建并验证 ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2025
+            archive: win-x64-${{ inputs.version }}.zip
+          - target: linux-x64
+            runner: ubuntu-24.04
+            archive: linux-x64-${{ inputs.version }}.tar.gz
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      DSH_VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.tag }}
+      NODE_OPTIONS: --max-old-space-size=4096
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+
+      - name: 组装并打包桌面版
+        run: node shell/scripts/package-desktop.mjs "$TAG"
+
+      - name: 安装界面验收依赖
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix e2e
+          npm --prefix e2e run browser
+
+      - name: 用户视角验证（启动产物、界面与 pnpm）
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node shell/scripts/verify-desktop.mjs --ubuntu-profile
+          else
+            node shell/scripts/verify-desktop.mjs
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.target }}
+          path: |
+            shell/dist/actdsh-${{ matrix.archive }}
+            shell/dist/upstream-versions-${{ matrix.target }}.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true

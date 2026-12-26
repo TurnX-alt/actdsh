@@ -7,13 +7,13 @@
   "main": "main.js",
   "scripts": {
     "test": "node --test \"scripts/lib/**/*.test.mjs\"",
-    "smoke": "electron runtime/node_modules/@deepseek-ai/dsh/lib/bin.js --help",
-    "pack": "electron-builder --publish never"
+    "smoke": "node scripts/verify-desktop.mjs",
+    "pack": "node scripts/package-desktop.mjs"
   },
   "devDependencies": {
-    "electron": "^37.0.0",
-    "electron-builder": "^26.0.12",
-    "sharp": "^0.34.0"
+    "electron": "37.10.3",
+    "electron-builder": "26.15.3",
+    "sharp": "0.34.5"
   },
   "build": {
     "appId": "io.github.turnx-alt.actdsh",
@@ -23,6 +23,9 @@
     },
     "files": [
       "main.js",
+      "portable-update.js",
+      "extract-update.ps1",
+      "scripts/lib/version-line.mjs",
       "loading.html",
       "icon.png",
       "package.json"
@@ -41,6 +44,11 @@
     "win": {
       "target": [
         "zip"
+      ]
+    },
+    "linux": {
+      "target": [
+        "tar.gz"
       ]
     }
   }

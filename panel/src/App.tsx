@@ -2,6 +2,7 @@ import { Activity, FolderGit2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { StatusBanner } from "@/components/panel/StatusBanner";
+import { ReleaseStatus } from "@/components/panel/ReleaseStatus";
 import { ChannelsSection } from "@/components/panel/ChannelsSection";
 import { DriftTimeline } from "@/components/panel/DriftTimeline";
 import { Sha512Gate } from "@/components/panel/Sha512Gate";
@@ -37,6 +38,7 @@ function App() {
 
           <main className="flex flex-col gap-10">
             <StatusBanner />
+            <ReleaseStatus />
             <ChannelsSection />
             <DriftTimeline />
             <Sha512Gate />
@@ -45,7 +47,7 @@ function App() {
           </main>
 
           <footer className="border-t border-border pt-6 text-xs text-muted-foreground">
-            actdsh · deepseek-harness 第三方 Windows 便携发行 · 校验数据可独立核对
+            actdsh · DeepSeek Harness 第三方便携发行 · 校验数据可独立核对
           </footer>
         </div>
       </div>

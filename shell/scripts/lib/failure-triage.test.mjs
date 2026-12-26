@@ -42,11 +42,11 @@ test('第 2 次静默，第 3 次开票——阈值两侧都要有边界', () =>
   assert.equal(DEFAULT_ESCALATE_AFTER, 3);
 });
 
-test('开过票之后不再重复开票，也不重复发卡', () => {
-  let state = advanceTriageState(null, [fail('r1'), fail('r2'), fail('r3')], { nowIso: 't3' });
-  state = markIssue(state, SIG, 99);
+test('刚开票时不重复建票或立即提醒', () => {
+  let state = advanceTriageState(null, [fail('r1'), fail('r2'), fail('r3')], { nowIso: '2026-12-01T00:00:00Z' });
+  state = markNotified(markIssue(state, SIG, 99), SIG, 'r3', '2026-12-01T00:00:00Z');
   assert.equal(decideForFailure(state, SIG).action, 'silence');
-  state = advanceTriageState(state, [fail('r4')], { nowIso: 't4' });
+  state = advanceTriageState(state, [fail('r4')], { nowIso: '2026-12-07T23:59:59Z' });
   assert.equal(decideForFailure(state, SIG).action, 'silence', '已有 issue 的连续失败不该再开一张');
 });
 

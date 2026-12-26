@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import { rollbackTarget, selectUpdate, stageUpdate } from '../../portable-update.js';
+
+function release(version) {
+  const name = 'actdsh-win-x64-' + version + '.zip';
+  const tag = 'dsh-v' + version;
+  return {
+    tag_name: tag, draft: false, prerelease: version.includes('-'), published_at: '2026-01-01T00:00:00Z',
+    assets: [{
+      name, state: 'uploaded', size: 120, digest: 'sha256:' + 'a'.repeat(64),
+      browser_download_url: 'https://github.com/TurnX-alt/actdsh/releases/download/' + tag + '/' + name,
+    }],
+  };
+}
+
+test('正式版排除草稿与预发布版，预览通道按版本排序，禁止自动降级', () => {
+  const releases = [
+    { ...release('3.0.0'), draft: true }, { ...release('2.0.0-rc.2'), prerelease: false },
+    { ...release('2.0.0'), prerelease: true }, release('2.0.1-alpha.10'), release('2.0.1-alpha.9'), release('1.2.0'),
+  ];
+  assert.equal(selectUpdate(releases, '1.0.0', false).version, '1.2.0');
+  assert.equal(selectUpdate(releases, '1.0.0', true).version, '2.0.1-alpha.10');
+  assert.equal(selectUpdate(releases, '1.2.0', false), null);
+  assert.equal(selectUpdate(releases, '2.0.2', true), null);
+});
+
+test('拒绝错误来源、缺失或未上传完成的资产、无摘要及不合理大小', () => {
+  for (const change of [
+    { browser_download_url: 'https://example.org/package.zip' }, { name: 'other.zip' },
+    { state: 'open' }, { digest: null }, { size: 0 }, { size: 2 ** 32 },
+  ]) {
+    const record = release('1.0.0');
+    Object.assign(record.assets[0], change);
+    assert.throws(() => selectUpdate([record], '0.1.0', true), /不完整/);
+  }
+});
+
+function installation(t) {
+  const root = mkdtempSync(join(tmpdir(), 'actdsh-update-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const current = join(root, '旧版本 A');
+  mkdirSync(join(current, 'resources'), { recursive: true });
+  writeFileSync(join(current, 'actdsh.exe'), 'old');
+  writeFileSync(join(current, 'resources', 'app.asar'), 'old');
+  writeFileSync(join(current, 'keep.txt'), 'user-data');
+  return current;
+}
+
+function packageBytes(current, extra = '') {
+  const archive = join(current, 'test.zip');
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '$archive = [IO.Compression.ZipFile]::Open($env:TEST_ARCHIVE, "Create")',
+    'foreach ($name in $env:TEST_FILES.Split("|")) {',
+    '  $file = $archive.CreateEntry($name).Open()',
+    '  $file.WriteByte(99)',
+    '  $file.Dispose()',
+    '}',
+    '  $writer = [IO.StreamWriter]::new($archive.CreateEntry("resources/dsh/runtime/node_modules/@deepseek-ai/dsh/package.json").Open())',
+    '  $writer.Write($env:TEST_PACKAGE)',
+    '  $writer.Dispose()',
+    '$archive.Dispose()',
+  ].join('\n');
+  const files = ['actdsh.exe', 'resources/app.asar', 'resources/dsh/runtime/node/node.exe',
+    'resources/dsh/runtime/node_modules/@deepseek-ai/dsh/lib/bin.js', 'resources/dsh/runtime/node_modules/pnpm/package.json'];
+  if (extra) files.push(extra);
+  execFileSync(process.platform === 'win32' ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    timeout: 20_000, windowsHide: true,
+    env: { ...process.env, TEST_ARCHIVE: archive, TEST_FILES: files.join('|'), TEST_PACKAGE: '{"version":"2.0.0"}' },
+  });
+  return readFileSync(archive);
+}
+
+function metadata(bytes) {
+  return { version: '2.0.0', size: bytes.length, digest: createHash('sha256').update(bytes).digest('hex') };
+}
+
+test('下载截断、超长及内容损坏均不落地，临时目录被回收', async (t) => {
+  const current = installation(t);
+  const update = metadata(Buffer.from('expected'));
+  for (const actual of ['short', 'longer bytes', 'tampered']) {
+    await assert.rejects(stageUpdate(current, update, Readable.from([Buffer.from(actual)])), /大小|SHA256/);
+    assert.deepEqual(readdirSync(join(current, '..')), ['旧版本 A']);
+  }
+});
+
+test('同级安装保留原文件，允许回滚，拒绝覆盖和回滚到被替换的旧程序', async (t) => {
+  const current = installation(t);
+  const bytes = packageBytes(current);
+  const next = join(current, '..', 'actdsh-2.0.0');
+  await assert.rejects(stageUpdate(current, { ...metadata(bytes), version: '2.1.0' }, Readable.from([bytes])), /版本不一致/);
+  assert.deepEqual(readdirSync(join(current, '..')), ['旧版本 A']);
+  const exe = await stageUpdate(current, metadata(bytes), Readable.from([bytes]));
+  assert.equal(exe, join(next, 'actdsh.exe'));
+  assert.equal(readFileSync(exe, 'utf8'), 'c');
+  assert.equal(readFileSync(join(current, 'keep.txt'), 'utf8'), 'user-data');
+  assert.equal(await rollbackTarget(next), join(current, 'actdsh.exe'));
+  await assert.rejects(stageUpdate(current, metadata(bytes), Readable.from([bytes])), /已存在/);
+  writeFileSync(join(current, 'resources', 'app.asar'), 'changed');
+  await assert.rejects(rollbackTarget(next), /取消回滚/);
+});
+
+test('即使摘要正确，压缩包也不能跨目录写入或注入回滚记录', async (t) => {
+  for (const name of ['../../outside', 'actdsh-previous.json']) {
+    const current = installation(t);
+    const bytes = packageBytes(current, name);
+    await assert.rejects(stageUpdate(current, metadata(bytes), Readable.from([bytes])), /安全解压|EEXIST/);
+    assert.deepEqual(readdirSync(join(current, '..')), ['旧版本 A']);
+  }
+});

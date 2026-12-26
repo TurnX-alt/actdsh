@@ -17,7 +17,7 @@ export const statusMeta: Record<
     dot: "bg-status-degraded",
   },
   down: {
-    label: "不可达",
+    label: "通道缺席",
     bar: "bg-status-down",
     text: "text-status-down-ink",
     dot: "bg-status-down",
