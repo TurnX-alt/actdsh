@@ -61,6 +61,8 @@ async function waitForService(child, version, log) {
     await wait(500);
   }
   const diagnostics = output + '\n' + (existsSync(log) ? readFileSync(log, 'utf8') : '');
+  const phase = output.match(/(?:检查目录|锁定资料|检查进程|准备资料|启动应用) [a-zA-Z0-9 _-]{1,100}/)?.[0];
+  if (phase) console.error('换版入口', phase);
   const events = diagnostics.match(/(?:ERR_[A-Z_]+|EACCES|ENOENT|[a-zA-Z]+Error|unknown option|Cannot find (?:module|package)|dsh web:|localhost|127\.0\.0\.1|@deepseek-ai\/[\w-]+|\b[a-z.]+ is not a function|not supported|permission denied|invalid config|already exists|failed to load|unrecognized|missing dependency|资料目录|不支持的特殊文件|目录链|已中止复制|资料中实际目录|换版记录|未正常退出|请先关闭|操作失败|换版进程|新版独立资料|旧版原资料)/gi);
   throw new Error('未收到发行版的本机服务地址 ' + version + ' ' + [...new Set(events)].slice(0, 20).join(' '));
 }
@@ -86,8 +88,8 @@ async function launch(version, stage) {
   ], { encoding: 'utf8', windowsHide: true, timeout: 110000 });
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|LANG)$/i.test(key))),
-    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+      /^(PATH|SystemRoot|SystemDrive|WINDIR|COMSPEC|PATHEXT|LANG|ProgramFiles|ProgramFiles\(x86\)|ProgramData|PROCESSOR_ARCHITECTURE|PSModulePath)$/i.test(key))),
+    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, DSH_HOME: source,
     TEMP: home, TMP: home, ACTDSH_READY_FILE: ready,
   };
   const ctx = { home, dataDir, workspace, runtime, env, version, stage, state };

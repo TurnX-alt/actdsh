@@ -151,10 +151,12 @@ export function launchSpec(dir, version, dataDir) {
 function checkIdle(oldDir, newDir) {
   const script = [
     "$ErrorActionPreference='Stop'",
-    "$running=Get-Process -Name actdsh,node -ErrorAction SilentlyContinue | Where-Object {",
-    "  $_.Id -ne [int]$env:SWITCH_PID -and ($_.Name -eq 'actdsh' -or $_.Path -in $env:SWITCH_OLD,$env:SWITCH_NEW)",
+    "if ([Diagnostics.Process]::GetProcessesByName('actdsh').Length) { 'busy'; exit 0 }",
+    "foreach ($item in [Diagnostics.Process]::GetProcessesByName('node')) {",
+    "  if ($item.Id -eq [int]$env:SWITCH_PID -or $item.HasExited) { continue }",
+    "  if ($item.MainModule.FileName -in @($env:SWITCH_OLD, $env:SWITCH_NEW)) { 'busy'; exit 0 }",
     '}',
-    "if ($running) { 'busy' } else { 'ready' }",
+    "'ready'",
   ].join('\n');
   const result = execFileSync(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -166,6 +168,8 @@ function checkIdle(oldDir, newDir) {
     });
   if (result.trim() !== 'ready') throw new Error('请先关闭正在运行的 actdsh 和随包 dsh');
 }
+
+let phase = '检查目录';
 
 async function main() {
   if (process.platform !== 'win32') throw new Error('此入口仅适用于 Windows 便携包');
@@ -180,13 +184,17 @@ async function main() {
   const rollback = mode === 'rollback';
   const dir = rollback ? oldDir : newDir;
   const spec = launchSpec(dir, rollback ? previous : current, data);
+  phase = '锁定资料';
   const lock = createServer(socket => socket.destroy());
   const name = createHash('sha256').update(source.toLowerCase()).digest('hex');
   lock.listen('\\\\.\\pipe\\actdsh-switch-' + name);
   await once(lock, 'listening');
   try {
+    phase = '检查进程';
     checkIdle(oldDir, newDir);
+    phase = '准备资料';
     const dataDir = prepareProfile(mode, source, previous, current);
+    phase = '启动应用';
     const version = rollback ? previous : current;
     console.log('启动 ' + version + (rollback ? '，使用旧版原资料。' : '，使用新版独立资料。'));
     if (spec.legacy) console.log('此版本使用随包 dsh 网页入口。退出时请按 Ctrl+C。');
@@ -206,7 +214,9 @@ if (import.meta.main) {
     const reason = error.code === 'EADDRINUSE' ? '此用户已有换版进程，请先退出。'
       : error.code || !(error instanceof Error) || error.constructor !== Error || error.cmd
         ? '操作失败。请检查目录、程序完整性、进程状态和可用空间。' : error.message;
-    console.error(reason);
+    const code = [error.code, error.syscall, error.status, error.name].filter(value =>
+      value !== undefined && /^[a-zA-Z0-9_-]{1,38}$/.test(String(value))).join(' ');
+    console.error(phase, code, reason);
     process.exitCode = 1;
   });
 }

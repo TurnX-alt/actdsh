@@ -111,6 +111,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 26
+      - name: 检查 Windows 资料复制与插件目录链接
+        run: node --test shell/scripts/lib/portable-switch.test.mjs
       - name: 安装验收工具
         shell: bash
         run: |

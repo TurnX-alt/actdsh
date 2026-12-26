@@ -27,6 +27,7 @@ function record(release, runId) {
   const header = [
     heading,
     origin + '。此版本通过了 actdsh 的[双平台与历史迁移验收](' + repo + '/actions/runs/' + runId + ')。',
+    'Windows 旧版用户请先备份，再按[受保护换版说明](' + repo + '#windows-跨版本保留两份资料)升级。直接共用资料目录可能使旧版无法读取工作区。',
     '<!-- actdsh-community-v1 ' + runId + ' ' + fingerprint + ' -->',
   ].join('\n\n');
   return { header, entry: { tag, prerelease, runId, windows: assets[0], linux: assets[1] } };
