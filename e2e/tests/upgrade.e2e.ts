@@ -10,16 +10,17 @@ const exec = promisify(execFile);
 async function choose(dir: string, kind: 'menu' | 'button', text: string, expected: string) {
   console.log(kind, text, expected);
   if (process.env.ACTDSH_MENU_RUNNER !== 'github-hosted') return;
-  await exec('pwsh.exe', [
+  const { stdout } = await exec('pwsh.exe', [
     '-NoProfile', '-NonInteractive', '-File', 'hosted-menu.ps1', '-Executable', join(dir, 'actdsh.exe'),
     '-Kind', kind, '-Label', text, '-Expected', expected,
   ], { windowsHide: true, timeout: 90000 });
+  if (stdout.trim()) console.log(stdout.trim());
 }
 
 async function observe(dir: string, action: 'window' | 'dialog' | 'closed' | 'stop', seconds = 300) {
   const { stdout } = await exec('pwsh.exe', [
     '-NoProfile', '-NonInteractive', '-File', 'windows-menu.ps1',
-    '-Executable', join(dir, 'actdsh.exe'), '-Action', action, '-TimeoutSeconds', String(seconds),
+    '-Executable', join(dir, 'actdsh.exe'), '-Action', action, '-TimeoutSeconds', String(process.env.GITHUB_ACTIONS && seconds === 300 ? 90 : seconds),
   ], { windowsHide: true, timeout: (seconds + 20) * 1000 });
   if (action === 'closed' || action === 'stop') return;
   const window = JSON.parse(stdout);
