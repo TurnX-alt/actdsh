@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][ValidateSet('window', 'dialog', 'closed', 'stop')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('window', 'dialog', 'closed', 'close', 'stop')][string]$Action,
     [int]$TimeoutSeconds = 180
 )
 $ErrorActionPreference = 'Stop'
@@ -12,6 +12,10 @@ do {
     if ($Action -eq 'closed' -and !$processes.Count) { return }
     foreach ($app in $processes) {
         if ($app.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        if ($Action -eq 'close') {
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw '应用未正常退出' }
+            return
+        }
         if ($Action -eq 'stop') {
             [void]$app.CloseMainWindow()
             if (!$app.WaitForExit(8000) -and $app.Path -eq $Executable) { $app.Kill($true) }

@@ -13,7 +13,10 @@ async function choose(dir: string, kind: 'menu' | 'button', text: string, expect
   const { stdout } = await exec('pwsh.exe', [
     '-NoProfile', '-NonInteractive', '-File', 'hosted-menu.ps1', '-Executable', join(dir, 'actdsh.exe'),
     '-Kind', kind, '-Label', text, '-Expected', expected,
-  ], { windowsHide: true, timeout: 90000 });
+  ], { windowsHide: true, timeout: 90000 }).catch(error => {
+    if (error.stdout) console.log(error.stdout);
+    throw error;
+  });
   if (stdout.trim()) console.log(stdout.trim());
 }
 
@@ -33,7 +36,7 @@ function installed(dir: string) {
   return JSON.parse(readFileSync(path, 'utf8')).version;
 }
 
-test('取消预发布更新后再安装，从新版回滚并保留用户资料', { timeout: 6000000 }, async ({ app, screen, request }) => {
+test('取消预发布更新后再安装，从新版回滚并保留用户资料', { timeout: 6000000 }, async ({ app, screen, request, browser }) => {
   const home = process.env.ACTDSH_UPGRADE_HOME;
   const old = process.env.ACTDSH_UPGRADE_SOURCE;
   if (!home || !old || !process.env.ACTDSH_READY_URL || process.platform !== 'win32') throw new Error('需要隔离的 Windows 便携版');
@@ -64,6 +67,9 @@ test('取消预发布更新后再安装，从新版回滚并保留用户资料',
     await screen.getByRole('button', 'Plugins').tap();
     await screen.getByRole('searchbox', 'Search plugin names').fill('dsh');
     const initial = await observe(old, 'window');
+    const [session] = browser.tabs();
+    await browser.newTab();
+    await session.close();
     const cancelled = await test.step('打开版本菜单，检查含预发布版的更新，先取消', async () => {
       await choose(old, 'menu', '检查更新（含预发布版）…', before);
       const prompt = await observe(old, 'dialog');

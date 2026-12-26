@@ -4,7 +4,8 @@ import type { E2EConfig } from 'e2e';
 
 const desktop = process.env.ACTDSH_READY_URL;
 const explore = process.env.npm_lifecycle_event === 'explore';
-const suite = process.env.npm_lifecycle_event === 'upgrade' ? 'upgrade' : desktop ? 'desktop' : 'panel';
+const script = process.env.npm_lifecycle_event;
+const suite = script === 'upgrade' || script === 'released' ? script : desktop ? 'desktop' : 'panel';
 
 export default {
   tests: 'tests/' + suite + '.e2e.ts',

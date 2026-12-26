@@ -24,8 +24,6 @@ public static class PortableWindow {
     public struct Point { public int X, Y; }
     [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr data);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref Point point);
@@ -59,64 +57,69 @@ $children = [System.Windows.Automation.TreeScope]::Children
 $descendants = [System.Windows.Automation.TreeScope]::Descendants
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 
-function Find-PortableControl($Windows, $ControlType, $Name) {
-    $predicate = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
-    foreach ($window in $Windows) {
-        foreach ($item in $window.FindAll($descendants, $predicate)) {
-            if ($item.Current.Name.Replace('&', '').Trim() -eq $Name -and $item.Current.IsEnabled) { return $item }
+function Get-PortableControls {
+    $windows = @($root.FindAll($children, $owner))
+    $popup = [PortableWindow]::GetLastActivePopup($app.MainWindowHandle)
+    if ($popup -ne [IntPtr]::Zero -and $popup -ne $app.MainWindowHandle -and [PortableWindow]::IsOwner($popup, $app.Id)) {
+        $windows = @([System.Windows.Automation.AutomationElement]::FromHandle($popup)) + $windows
+    }
+    foreach ($window in $windows) {
+        $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    }
+}
+
+function Find-PortableControl($Controls, $Name) {
+    foreach ($control in $Controls) {
+        $item = $control.Current
+        if ($item.Name.Replace('&', '').Trim() -cne $Name -or !$item.IsEnabled) { continue }
+        if ($Kind -eq 'button' -and $item.ControlType -ne [System.Windows.Automation.ControlType]::Button) { continue }
+        if ($Kind -eq 'menu' -and ($item.IsOffscreen -or $item.BoundingRectangle.IsEmpty)) { continue }
+        if ($item.ProcessId -eq $app.Id) { return $control }
+    }
+}
+
+function Write-PortableSummary($Controls) {
+    $types = $Controls | Group-Object { $_.Current.ControlType.ProgrammaticName } | ForEach-Object { $_.Name.Replace('ControlType.', '') + '=' + $_.Count }
+    Write-Host "Session $($app.SessionId) controls $($types -join ', ')"
+    foreach ($control in $Controls) {
+        $item = $control.Current
+        if ($item.Name -match '^(&?(File|Edit|View|Window)|版本 [0-9.a-z-]+|检查正式版更新…|检查更新（含预发布版）…|回滚到上一版…|取消|下载并校验|重启并切换|暂不切换)$') {
+            Write-Host "$($item.ControlType.ProgrammaticName) $($item.Name) enabled=$($item.IsEnabled) visible=$(!$item.IsOffscreen)"
         }
     }
 }
 
-function Send-PortableKey([byte]$Code) {
-    if (![PortableWindow]::IsOwner([PortableWindow]::GetForegroundWindow(), $app.Id)) { throw 'Expected the isolated desktop app in front' }
-    [PortableWindow]::keybd_event($Code, 0, 0, [UIntPtr]::Zero)
-    [PortableWindow]::keybd_event($Code, 0, 2, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 250
-}
-
-function Select-PortableVersionCommand {
-    if ($Label -notin @('检查更新（含预发布版）…', '回滚到上一版…')) { throw 'Unexpected menu action' }
-    foreach ($key in 0x12, 0x25, 0x28, 0x24, 0x28) { Send-PortableKey $key }
-    if ($Label -eq '回滚到上一版…') { Send-PortableKey 0x28 }
-    Send-PortableKey 0x0D
-}
-
-$start = [DateTime]::UtcNow
-$deadline = $start.AddSeconds(60)
-$expanded = $false
+$deadline = [DateTime]::UtcNow.AddSeconds(50)
 if ($Kind -eq 'menu') { [void][PortableWindow]::SetForegroundWindow($app.MainWindowHandle) }
-do {
-    try {
-        if ($Kind -eq 'menu') {
-            $windows = $root.FindAll($children, $owner)
-            $name = if ($expanded) { $Label } else { '版本 ' + $Expected }
-            $item = Find-PortableControl $windows ([System.Windows.Automation.ControlType]::MenuItem) $name
-            if ($item -and !$item.Current.IsOffscreen -and !$item.Current.BoundingRectangle.IsEmpty) {
-                $rect = $item.Current.BoundingRectangle
-                [PortableWindow]::Click($app.Id, $rect.X + $rect.Width / 2, $rect.Y + $rect.Height / 2)
-                if ($expanded) { return }
-                $expanded = $true
-            } elseif (!$expanded -and [DateTime]::UtcNow -gt $start.AddSeconds(5)) {
-                Write-Output "Keyboard navigation, windows=$($windows.Count), menu visible=$([bool]$item)"
-                Select-PortableVersionCommand
-                return
+$names = if ($Kind -eq 'menu') { @("版本 $Expected", $Label) } else { @($Label) }
+foreach ($name in $names) {
+    $reported = $false
+    do {
+        try {
+            $controls = @(Get-PortableControls)
+            if (!$reported) {
+                Write-PortableSummary $controls
+                $reported = $true
             }
-        } else {
-            $popup = [PortableWindow]::GetLastActivePopup($app.MainWindowHandle)
-            $windows = @($root.FindAll($children, $owner))
-            if ($popup -ne [IntPtr]::Zero -and $popup -ne $app.MainWindowHandle -and [PortableWindow]::IsOwner($popup, $app.Id)) {
-                $windows = @([System.Windows.Automation.AutomationElement]::FromHandle($popup)) + $windows
+            $target = Find-PortableControl $controls $name
+            if ($target) {
+                Write-Host "Selected $name $($target.Current.ControlType.ProgrammaticName)"
+                if ($Kind -eq 'button') {
+                    $text = $controls | ForEach-Object { $_.Current.Name }
+                    if (!($text -join ' ').Contains($Expected)) { throw 'Unexpected dialog version or action' }
+                    $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                } else {
+                    $rect = $target.Current.BoundingRectangle
+                    [PortableWindow]::Click($app.Id, $rect.X + $rect.Width / 2, $rect.Y + $rect.Height / 2)
+                }
+                break
             }
-            $button = Find-PortableControl $windows ([System.Windows.Automation.ControlType]::Button) $Label
-            if ($button) {
-                $text = $windows | ForEach-Object { $_.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $_.Current.Name }
-                if (!($text -join ' ').Contains($Expected)) { throw 'Unexpected dialog version or action' }
-                $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                return
-            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {}
+        if ([DateTime]::UtcNow -ge $deadline) {
+            Write-PortableSummary $controls
+            throw "Cannot locate $Kind $name"
         }
-    } catch [System.Windows.Automation.ElementNotAvailableException] {}
+        Start-Sleep -Milliseconds 300
+    } while ($true)
     Start-Sleep -Milliseconds 300
-} while ([DateTime]::UtcNow -lt $deadline)
-throw "Cannot locate $Kind $Label. Expanded=$expanded windows=$($windows.Count) session=$($app.SessionId)"
+}
