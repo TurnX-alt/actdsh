@@ -52,6 +52,22 @@ describe('发行证据', () => {
     }
   });
 
+  test('窄屏移开焦点后仍能从下划线识别选中的通道', async ({ app, screen, browser }) => {
+    await app.open();
+    await browser.setViewport({ width: 375, height: 812 });
+    await screen.getByRole('tab', '落后').tap();
+    await screen.getByRole('heading', '官方分发通道').tap();
+    const marked = await browser.evaluate(async () => {
+      const tabs = Array.from(document.querySelectorAll('[role=tab]'));
+      await Promise.all(tabs.flatMap(tab => tab.getAnimations({ subtree: true }).map(a => a.finished)));
+      return tabs.filter(tab => {
+        const line = getComputedStyle(tab, '::after');
+        return Number(line.opacity) === 1 && parseFloat(line.height) > 0 && parseFloat(line.width) > 0;
+      }).map(tab => tab.textContent?.trim());
+    });
+    expect(marked).toEqual(['落后']);
+  });
+
   for (const filter of ['当前', '落后', '全部']) {
     test('按版本差距筛选' + filter + '通道', async ({ app, screen }) => {
       await app.open();
