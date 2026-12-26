@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -19,7 +19,8 @@ const oldHash = history[previous] ?? process.env.ACTDSH_PREVIOUS_SHA256;
 if (!parseVersion(current) || !parseVersion(previous) || compareVersions(previous, current) >= 0 ||
     ![oldHash, currentHash].every(value => /^[a-f0-9]{64}$/.test(value))) throw new Error('缺少可信的升级版本与摘要');
 const state = {};
-const home = mkdtempSync(join(tmpdir(), 'actdsh-'));
+const uiFailures = [];
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'actdsh-')));
 const workspace = join(home, 'project');
 const profile = join(home, 'profile');
 const ready = join(home, 'ready');
@@ -45,10 +46,19 @@ async function waitForService(child, version) {
     const url = !existsSync(ready)
       ? existsSync(log) && /dsh web:\s+(https?:\/\/\S+)/.exec(readFileSync(log, 'utf8'))?.[1]
       : readFileSync(ready, 'utf8').trim();
-    if (url && /^http:\/\/127\.0\.0\.1:\d+(?:\/|$)/.test(url)) return new URL(url).href;
+    if (url) {
+      const parsed = URL.parse(url);
+      if (parsed?.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname) &&
+        parsed.port && !parsed.username && !parsed.password) {
+        parsed.hostname = '127.0.0.1';
+        return parsed.href;
+      }
+    }
     await wait(500);
   }
-  throw new Error('未收到发行版的本机服务地址');
+  const diagnostics = existsSync(log) ? readFileSync(log, 'utf8') : '';
+  const events = diagnostics.match(/(?:ERR_[A-Z_]+|EACCES|ENOENT|[a-zA-Z]+Error|unknown option|Cannot find (?:module|package)|dsh web:|localhost|127\.0\.0\.1|@deepseek-ai\/[\w-]+|\b[a-z.]+ is not a function|not supported|permission denied|invalid config|already exists|failed to load|unrecognized|missing dependency)/gi);
+  throw new Error('未收到发行版的本机服务地址 ' + version + ' ' + [...new Set(events)].slice(0, 20).join(' '));
 }
 
 async function launch(version, stage) {
@@ -66,7 +76,7 @@ async function launch(version, stage) {
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       /^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|LANG)$/i.test(key))),
-    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+      HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
     TEMP: home, TMP: home, ACTDSH_READY_FILE: ready,
   };
   const ctx = { home, workspace, runtime, env, version, stage, state };
@@ -86,13 +96,19 @@ async function launch(version, stage) {
     ctx.url = url;
     await checkPlugin(ctx);
     await checkSession(ctx);
-    execFileSync('cmd.exe', ['/d', '/c', 'npm', 'run', 'released'], {
-      cwd: import.meta.dirname, env: {
-        ...process.env, ACTDSH_READY_URL: url, ACTDSH_SESSION_TITLE: state.title, ACTDSH_SOURCE_VERSION: version,
-        ACTDSH_SESSION_MESSAGE: state.message, ACTDSH_MIGRATION_STAGE: stage,
-      },
-      timeout: 150000, windowsHide: true, stdio: 'inherit',
-    });
+    try {
+      execFileSync('cmd.exe', ['/d', '/c', 'npm', 'run', 'released'], {
+        cwd: import.meta.dirname, env: {
+          ...process.env, ACTDSH_READY_URL: url, ACTDSH_SESSION_TITLE: state.title, ACTDSH_SOURCE_VERSION: version,
+          ACTDSH_SESSION_MESSAGE: state.message, ACTDSH_MIGRATION_STAGE: stage,
+        },
+        timeout: 150000, windowsHide: true, stdio: 'inherit',
+      });
+    } catch (error) {
+      if (error.status !== 1) throw error;
+      console.error(stage, version, '界面验证失败，继续收集后续阶段证据');
+      uiFailures.push(stage);
+    }
     if (!initialId && version !== '0.1.0-rc.7') {
       initialId = readFileSync(identity);
       assert.ok(initialId.length);
@@ -121,6 +137,7 @@ try {
   await install(current, currentHash);
   await launch(current, 'upgrade');
   await launch(previous, 'rollback');
+  assert.deepEqual(uiFailures, [], '存在未通过的界面验证');
   console.log('完成跨版本迁移验证', previous, current, previous);
 } finally {
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

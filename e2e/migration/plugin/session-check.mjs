@@ -68,6 +68,14 @@ export async function verifySession(ctx, { home, workspace, stage, nonce }) {
       }
       phase = 'flush';
       await ctx.get('sessions').flush(session);
+      phase = 'workspace';
+      const registry = ctx.get('workspaceRegistry');
+      if (seed) {
+        const project = await registry.create(workspace, 'Release project');
+        await project.attachSession(session.id);
+      }
+      const projects = await registry.list();
+      if (!projects.some(project => project.sessionIds.includes(session.id))) throw new Error('会话未关联工作区');
       phase = 'readback';
       const messages = session.deriveMessages().filter(m => m.role === 'user' && m.source?.kind === 'user')
         .map(m => ({ id: m.id, text: m.content.map(block => block.text).join('') }));

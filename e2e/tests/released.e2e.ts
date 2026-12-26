@@ -12,22 +12,26 @@ test('在保留的用户目录中打开会话和插件管理', async ({ app, bro
   await app.open(url);
   await expect(browser).toHaveTitle(/DeepSeek Harness/i);
   const session = screen.getByText(title).first();
-  const notice = screen.getByRole('dialog', 'Preview Notice');
+  const notice = screen.getByRole('dialog', /Internal Testing Notice|Preview Notice/);
+  const search = screen.getByRole('button', 'Search sessions');
   const plugins = screen.getByRole('button', 'Plugins');
   const key = screen.getByRole('button', 'Add API Key');
   const later = screen.getByRole('button', 'Configure later');
-  await notice.or(key).or(later).or(plugins).or(session).first().waitFor();
+  await notice.or(key).or(later).or(plugins).or(search).or(session).first().waitFor();
   if (await notice.isVisible()) {
     await notice.getByRole('button', 'Continue').tap();
-    await key.or(later).or(session).first().waitFor();
+    await key.or(later).first().waitFor();
   }
   if (await key.isVisible()) {
     await key.tap();
     await later.waitFor();
   }
   if (await later.isVisible()) await later.tap();
-  await session.tap();
+  await search.tap();
+  await screen.getByPlaceholder(/^Search session/).fill(title);
+  await screen.getByRole('tree', 'Search results').getByText(title).first().tap();
   await expect(screen.getByText(message).first()).toBeVisible();
+  console.log('已从工作区打开原会话并核对原消息', version);
   if (compareVersions(version, '0.1.6-alpha.2') < 0) return;
   await plugins.tap();
   await expect(screen.getByRole('heading', 'Plugins')).toBeVisible();

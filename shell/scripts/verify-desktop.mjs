@@ -56,6 +56,22 @@ function loadProfile() {
 
 async function stop(child) {
   if (!running(child)) return;
+  if (windows && child === desktop) {
+    const monitor = join(root, 'e2e', 'windows-menu.ps1');
+    try {
+      execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', monitor,
+        '-Executable', executable, '-ExpectedPid', String(child.pid), '-Action', 'close', '-TimeoutSeconds', '5'],
+      { timeout: 12000, windowsHide: true });
+      const [code] = await once(child, 'exit', { signal: AbortSignal.timeout(20000) });
+      if (code !== 0) throw new Error('桌面应用退出异常 ' + code);
+      execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', monitor,
+        '-Executable', executable, '-Action', 'closed', '-TimeoutSeconds', '15'], { timeout: 25000, windowsHide: true });
+      return;
+    } catch (error) {
+      if (running(child)) child.kill();
+      throw error;
+    }
+  }
   const done = once(child, 'exit', { signal: AbortSignal.timeout(15000) });
   if (windows) {
     execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 10000, stdio: 'ignore' });
