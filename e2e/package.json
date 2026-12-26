@@ -1,0 +1,18 @@
+{
+  "name": "actdsh-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "browser": "playwright-core install chromium --only-shell",
+    "panel": "e2e run tests/panel.e2e.ts",
+    "desktop": "e2e run tests/desktop.e2e.ts",
+    "explore": "e2e explore"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/codex-acp": "2.18.0",
+    "@e2e-dev/acp": "0.1.5",
+    "@e2e-dev/web": "0.17.2",
+    "e2e": "0.26.1",
+    "playwright-core": "1.65.1"
+  }
+}

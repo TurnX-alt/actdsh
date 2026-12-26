@@ -1,53 +1,29 @@
-import { PROBE_OBSERVED_AT } from "@/data/verification";
+import { isStale, repo, snapshot, snapshotUrl } from "@/data/verification";
 import { formatDateTime } from "@/lib/status";
 
 const rows = [
-  {
-    item: "探针快照",
-    source: "probe-upstream workflow",
-    note: `HEAD 探测官方 feed，观测于 ${formatDateTime(PROBE_OBSERVED_AT)}`,
-  },
-  {
-    item: "sha512 门禁",
-    source: "release-desktop workflow",
-    note: "对官方字节做 sha512 校验，失败即中止（fail-closed）",
-  },
-  {
-    item: "依赖清单",
-    source: "构建 lockfile + 独立补充表",
-    note: "320 个钉死 + 9 个独立固定，逐项可核对",
-  },
+  ["通道探针", repo + "/actions/workflows/probe-official-desktop.yml", "最近 10 次已完成的探针。失败或缺失的快照保留空缺。"],
+  ["上游版本", "https://github.com/deepseek-ai/deepseek-harness/releases", "按观测时已公布的 dsh 版本计算差距，含预发布。最近 100 条记录内无法匹配时标为未知。"],
+  ["发布任务", repo + "/actions/workflows/release-desktop.yml", "发布任务与已发布版本分别记录。任务通过时可能没有新版本。"],
+  ["发行记录", repo + "/releases", "从发布说明核对官方 sha512 前缀，从各平台附件读取实装清单。"],
 ];
 
 export function TransparencyTable() {
   return (
     <section aria-label="数据来源" className="flex flex-col gap-4">
       <h2 className="text-base font-medium text-muted-foreground">数据来源</h2>
-      <div className="overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b border-border text-xs text-muted-foreground">
-              <th className="px-5 py-3 font-medium">证据</th>
-              <th className="px-5 py-3 font-medium">来源</th>
-              <th className="px-5 py-3 font-medium">说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.item} className="border-b border-border last:border-0">
-                <td className="px-5 py-3 font-medium whitespace-nowrap">{row.item}</td>
-                <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
-                  {row.source}
-                </td>
-                <td className="px-5 py-3 text-xs text-muted-foreground">{row.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        本面板为独立校验视图，不代表官方立场；所列三类证据均可由任何人独立核对。
-      </p>
+      <dl className="divide-y divide-border rounded-2xl bg-card px-5 text-sm ring-1 ring-foreground/10">
+        {rows.map(([item, url, note]) => (
+          <div key={item} className="flex gap-4 py-3">
+            <dt className="shrink-0"><a href={url} className="underline underline-offset-4">{item}</a></dt>
+            <dd className="text-muted-foreground">{note}</dd>
+          </div>
+        ))}
+      </dl>
+      {snapshot && <p className="text-xs text-muted-foreground">
+        <a className="underline underline-offset-4" href={snapshotUrl}>快照 JSON</a> · 生成于 {formatDateTime(snapshot.generatedAt)}
+        {isStale(snapshot.generatedAt) && " · 页面数据已超过 48 小时"}
+      </p>}
     </section>
   );
 }

@@ -5,10 +5,6 @@
 # 另一件更小但能证实的事：在某组输入下产出了某串字节，输入与指纹一起公布，供他人在需要时复核。
 # 「官方通道声明的 sha512 是否等于 CDN 上真实字节」这一半由 release-desktop.yml 的发布闸门负责。
 #
-# 与 release-desktop.yml 的分工：那条线从 npm 取 @deepseek-ai/dsh 再套自制 Electron 壳，出的是
-# 免安装 zip；这条线 checkout 上游源码，用上游自己的 electron-builder 配置出包，Windows 产物是
-# 官方的 NSIS 安装器形态。
-#
 # 2026-10-04 起这条线登记在 main 上，触发只留 workflow_dispatch。原来它靠一条 paths 限定的
 # push 触发绕开「GitHub 只登记出现在默认分支上的 workflow，纯分支上的 workflow_dispatch 无法
 # 通过 API 派发」——代价是每次改到这个文件就白烧一次 120 分钟的 Windows 构建。搬到 main 之后
@@ -55,7 +51,6 @@ jobs:
       run:
         shell: bash
     env:
-      # 上游 monorepo 装依赖时默认堆会 OOM，release-desktop.yml 里有同样的实测记录。
       NODE_OPTIONS: --max-old-space-size=4096
       # 本 job 的 shell 是 Git Bash，PATH 里的 tar 是 GNU tar，它把 D:\... 的冒号当成
       # host:path 远程语法，报 "Cannot connect to D: resolve failed"。上游 prepare:packages
@@ -68,16 +63,16 @@ jobs:
         id: target
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          requested: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          requested='${{ inputs.tag }}'
           if [ -n "$requested" ]; then
             tag="$requested"
           else
             tag=$(gh api 'repos/deepseek-ai/deepseek-harness/releases?per_page=20' \
               --jq '[.[] | select(.tag_name | startswith("dsh-v"))][0].tag_name')
           fi
-          if [ -z "$tag" ]; then echo '::error::解析不到上游 dsh-v* tag'; exit 1; fi
+          if [[ ! "$tag" =~ ^dsh-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo '::error::解析不到上游 dsh-v* tag'; exit 1; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "目标 tag: $tag"
 
@@ -192,10 +187,7 @@ jobs:
           export ARTIFACT_PATH='${{ steps.artifact.outputs.installer }}'
           export NODE_VERSION="$(node --version)"
           export PNPM_VERSION="$(pnpm --version)"
-          # runner.image 在这个位置实测展开成空串（GitHub 对 run 块里的 runner 上下文有取舍），
-          # 所以再用 runner 自己带进来的 ImageVersion 兜底，两头都空就记 unknown。
-          export RUNNER_IMAGE='${{ runner.image }}'
-          if [ -z "$RUNNER_IMAGE" ]; then export RUNNER_IMAGE="${ImageVersion:-}"; fi
+          export RUNNER_IMAGE="${ImageVersion:-unknown}"
           export COMMAND_SEQUENCE="$(printf '%s\n' 'pnpm install --frozen-lockfile' 'pnpm --dir native/system run build:ts' 'pnpm package:desktop:win:x64:unsigned')"
           # 下面两个值取自上游 apps/desktop/.env.windows.example，是文档化占位值而非真实服务地址，
           # 因此该产物不能作为对外发布的发行版；留证脚本会把这句备注一并写进记录。
@@ -204,6 +196,7 @@ jobs:
           node actdsh-tools/shell/scripts/record-build-attestation.mjs "$(dirname "$ARTIFACT_PATH")/build-attestation.json"
 
       - name: 上传产物与留证
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: official-win-x64-${{ steps.target.outputs.tag }}
@@ -213,11 +206,13 @@ jobs:
             apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/build-attestation.json
           if-no-files-found: error
 
-      - name: 冒烟测试结论
+      - name: 核对打包及上传结果
         if: always()
+        env:
+          PACKAGE: ${{ steps.package.outcome }}
+          ARTIFACT: ${{ steps.artifact.outcome }}
+          UPLOAD: ${{ steps.upload.outcome }}
         run: |
-          if [ '${{ steps.package.outcome }}' != 'success' ]; then
-            echo '::warning::官方打包命令退出非零。NSIS 安装器已生成并上传，但其后的 smoke-packaged-runtime 冒烟测试未通过，产物未经官方冒烟验证。'
-            exit 1
-          fi
-          echo '官方打包与冒烟测试全部通过。'
+          set -euo pipefail
+          echo "官方打包及冒烟验证=$PACKAGE 产物检查=$ARTIFACT 上传=$UPLOAD"
+          [[ "$PACKAGE" == success && "$ARTIFACT" == success && "$UPLOAD" == success ]]

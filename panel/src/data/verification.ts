@@ -1,104 +1,90 @@
 export type StatusLevel = "up" | "degraded" | "down" | "unknown";
-
-export interface Channel {
-  id: string;
-  label: string;
-  platform: string;
-  version: string;
-  runId: number;
-  releaseDate: string;
-  status: StatusLevel;
-  lagVersions: number;
-  strip: StatusLevel[];
+type Reading = { version: string; releaseDate: string; lag: number | null };
+interface Probe {
+  id: number;
+  completed: string;
+  conclusion: string;
+  observedAt?: string;
+  upstream?: string;
+  targets?: Record<string, Reading | null>;
 }
 
-export interface TimelineRow {
-  date: string;
-  upstream: string;
-  versions: Record<string, string>;
+interface Run {
+  id: number;
+  completed: string;
+  conclusion: string;
+  release: string;
+  gate: string;
+  failedStages: string[];
+  verifiedAt: string | null;
 }
 
-export const PROBE_OBSERVED_AT = "2026-11-09T17:09:24Z";
+interface Published {
+  tag: string;
+  publishedAt: string;
+  prerelease: boolean;
+  packages: {
+    platform: "windows" | "linux";
+    file: string;
+    manifest: { name: string; pinnedCount: number; independent: Record<string, string> } | null;
+  }[];
+  run: (Run & { official: { version: string; prefix: string } | null }) | null;
+}
 
-export const channels: Channel[] = [
-  {
-    id: "win-x64",
-    label: "Windows x64",
-    platform: "win32-x64",
-    version: "0.2.2-rc.1",
-    runId: 293425336,
-    releaseDate: "2026-11-04T09:31:49Z",
-    status: "up",
-    lagVersions: 0,
-    strip: ["up", "up", "up", "up", "up", "up", "up", "up", "up", "up"],
-  },
-  {
-    id: "mac-arm64",
-    label: "macOS arm64",
-    platform: "darwin-arm64",
-    version: "0.2.2-rc.1",
-    runId: 353501474,
-    releaseDate: "2026-11-04T09:24:35Z",
-    status: "up",
-    lagVersions: 0,
-    strip: ["up", "up", "up", "up", "up", "up", "up", "up", "up", "up"],
-  },
-  {
-    id: "mac-x64",
-    label: "macOS x64",
-    platform: "darwin-x64",
-    version: "0.2.1-rc.4",
-    runId: 369524912,
-    releaseDate: "2026-10-27T08:15:01Z",
-    status: "degraded",
-    lagVersions: 2,
-    strip: ["degraded", "degraded", "degraded", "degraded", "degraded", "degraded", "degraded", "degraded", "degraded", "degraded"],
-  },
-];
+interface Snapshot {
+  schema: number;
+  generatedAt: string;
+  latest: Run | null;
+  published: Published | null;
+  probes: Probe[];
+}
 
-export const timelineDates = [
-  "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04",
-  "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09",
-];
+export const repo = "https://github.com/TurnX-alt/actdsh";
+export const runUrl = (id: number) => repo + "/actions/runs/" + id;
+export const snapshotUrl = import.meta.env.BASE_URL + "verification.json";
 
-export const timeline: TimelineRow[] = timelineDates.map((date) => {
-  const current = date >= "2026-11-05";
-  const upstream = current ? "0.2.2-rc.1" : "0.2.1-rc.5";
-  return {
-    date,
-    upstream,
-    versions: {
-      "win-x64": upstream,
-      "mac-arm64": upstream,
-      "mac-x64": "0.2.1-rc.4",
-    },
-  };
+async function load(): Promise<Snapshot | null> {
+  try {
+    const response = await fetch(snapshotUrl, { cache: "no-cache", signal: AbortSignal.timeout(10000) });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.schema === 1 && Array.isArray(data.probes) && Number.isFinite(Date.parse(data.generatedAt))
+      ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export const snapshot = await load();
+export const timeline = snapshot?.probes ?? [];
+export const probe = timeline[0];
+export const published = snapshot?.published;
+
+export function statusOf(target: Reading | null | undefined): StatusLevel {
+  if (target === null) return "down";
+  if (target?.lag == null) return "unknown";
+  return target.lag === 0 ? "up" : "degraded";
+}
+
+export const channels = [
+  { id: "win-x64", label: "Windows x64" },
+  { id: "mac-arm64", label: "macOS arm64" },
+  { id: "mac-x64", label: "macOS x64" },
+].map((channel) => {
+  const target = probe?.targets?.[channel.id];
+  return { ...channel, target, status: statusOf(target) };
 });
 
-export const sha512Gate = {
-  runId: 42017254510,
-  runDate: "2026-11-05",
-  sha512Prefix: "swcK0J6ofGkaAWLR",
-  conclusion: "success" as const,
-  artifactUrl: "https://github.com/TurnX-alt/actdsh/actions/runs/42017254510",
-};
+export type Channel = typeof channels[number];
 
-export interface ManifestDep {
-  name: string;
-  version: string;
+export const isStale = (iso: string) => Date.now() - Date.parse(iso) > 48 * 3600_000;
+export function conclusionLabel(result?: string) {
+  switch (result) {
+    case "success": return "通过";
+    case "failure": return "失败";
+    case "timed_out": return "超时";
+    case "cancelled": return "已取消";
+    case "skipped": return "未执行";
+    default: return "未知";
+  }
 }
-
-export const manifest = {
-  pinnedCount: 320,
-  independent: [
-    { name: "cordis", version: "4.1.0" },
-    { name: "schemastery", version: "3.19.0" },
-    { name: "cordis-plugin-timer", version: "1.2.0" },
-    { name: "cordis-plugin-loader", version: "1.1.0" },
-    { name: "cordis-plugin-include", version: "1.1.0" },
-    { name: "cosmokit", version: "1.9.0" },
-    { name: "cordis-plugin-group", version: "1.1.0" },
-    { name: "libreoffice-kit", version: "0.1.5" },
-    { name: "node-addon-system", version: "0.1.2" },
-  ] as ManifestDep[],
-};

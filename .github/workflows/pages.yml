@@ -7,25 +7,38 @@ on:
     branches: [main]
     paths:
       - 'panel/**'
+      - 'e2e/**'
+      - 'shell/scripts/lib/official-desktop-feed.mjs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+  workflow_run:
+    workflows: [官方桌面版通道探针, 桌面版发布]
+    branches: [main]
+    types: [completed]
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  actions: read
+  pages: read
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event.workflow_run.event)))
     name: 构建面板
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
         with:
@@ -41,17 +54,33 @@ jobs:
         working-directory: panel
         run: pnpm install --frozen-lockfile
 
+      - name: 核对快照判定
+        working-directory: panel
+        run: pnpm test
+
+      - name: 汇总已完成的探针与发布证据
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node panel/scripts/snapshot.mjs
+
       - name: 构建静态单页
         working-directory: panel
         run: pnpm build
 
-      - uses: actions/configure-pages@v5
+      - name: 校验面板用户路径
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix e2e
+          npm --prefix e2e run browser
+          npm --prefix e2e run panel
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: panel/dist
 
   deploy:
+    permissions:
+      pages: write
+      id-token: write
     name: 发布到 Pages
     needs: build
     runs-on: ubuntu-24.04
@@ -60,5 +89,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/configure-pages@v5
+
       - id: deployment
         uses: actions/deploy-pages@v4

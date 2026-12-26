@@ -1,23 +1,29 @@
-// actdsh 桌面壳主进程。
-// 职责仅限：以内嵌 Node 拉起上游 dsh web，等待官方就绪信号后在窗口中加载 GUI。
-// 面向零环境用户：自带 Node（ELECTRON_RUN_AS_NODE）与 pnpm 垫片，端口自动回退，
-// 不向上游传递任何未证实的参数，不添加任何新功能。
 const { app, BrowserWindow, dialog, nativeImage } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const { createInterface } = require('node:readline');
 
 // dsh 官方默认端口为 3080；被打包版用户可能残留冲突进程，故依次回退 3081-3099，最后交给 OS 分配（0）。
 const PORT_CANDIDATES = [];
 for (let p = 3080; p <= 3099; p += 1) PORT_CANDIDATES.push(p);
 const READY_TIMEOUT_MS = 180000; // 首启含 profile 初始化与安全软件扫描，慢机留足余量
 // 官方就绪信号：stdout 打印 "dsh web: http://127.0.0.1:<port>"。
-const URL_PATTERN = /dsh web: (https?:\/\/\S+)/;
+const URL_PATTERN = /dsh web:\s+(https?:\/\/\S+)/;
 
 let dshChild = null;
 let mainWindow = null;
 let logStream = null;
+
+const readyFile = process.env.ACTDSH_READY_FILE;
+if (readyFile) {
+  const profile = app.commandLine.getSwitchValue('user-data-dir');
+  if (!path.isAbsolute(profile) || !path.isAbsolute(readyFile)) throw new Error('验收需要独立的绝对目录和就绪文件路径');
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+  delete process.env.ACTDSH_READY_FILE;
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -41,8 +47,12 @@ function resolveDshBin() {
   return path.join(resourcesBase(), 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
 }
 
-function resolvePnpmCjs() {
-  return path.join(resourcesBase(), 'node_modules', 'pnpm', 'bin', 'pnpm.cjs');
+function resolvePnpmBin() {
+  const root = path.join(resourcesBase(), 'node_modules', 'pnpm');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const entry = path.resolve(root, manifest.bin.pnpm);
+  if (!entry.startsWith(root + path.sep) || !fs.statSync(entry).isFile()) throw new Error('便携包缺少 pnpm 入口');
+  return entry;
 }
 
 // 内嵌官方 Node 运行时（构建期从 nodejs.org 下载对应平台发行版）。
@@ -59,16 +69,17 @@ function resolveNodeBin() {
 function ensurePnpmShims() {
   const shimDir = path.join(app.getPath('userData'), 'shims');
   fs.mkdirSync(shimDir, { recursive: true });
-  const pnpmCjs = resolvePnpmCjs();
+  const pnpmBin = resolvePnpmBin();
   const nodeBin = resolveNodeBin();
   if (process.platform === 'win32') {
     // spawnSync(..., { shell: true }) 经 cmd 解析，.cmd 垫片可被命中。
+    const quote = (file) => '"' + file.replaceAll('%', '%%') + '"';
     fs.writeFileSync(path.join(shimDir, 'pnpm.cmd'),
-      '@echo off\r\n"' + nodeBin + '" "' + pnpmCjs + '" %*\r\n');
+      '@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\n' + quote(nodeBin) + ' ' + quote(pnpmBin) + ' %*\r\n');
   } else {
     const shim = path.join(shimDir, 'pnpm');
-    fs.writeFileSync(shim,
-      '#!/bin/sh\nexec "' + nodeBin + '" "' + pnpmCjs + '" "$@"\n');
+    const quote = (file) => "'" + file.replaceAll("'", "'\\''") + "'";
+    fs.writeFileSync(shim, '#!/bin/sh\nexec ' + quote(nodeBin) + ' ' + quote(pnpmBin) + ' "$@"\n');
     fs.chmodSync(shim, 0o755);
   }
   return shimDir;
@@ -97,19 +108,13 @@ function openLog() {
   return logPath;
 }
 
-// --no-open 于 rc.8 之后才进入上游发布：旧版本传入会以 "unknown option" 退出。
-// 策略：默认传参抑制自动唤起浏览器；识别到不支持时回退不带参重启并记住。
-let suppressNoOpen = false;
-const stdoutListeners = [];
-
-function startDsh(port, logPath) {
+function startDsh(port, logPath, onReady, usedNoOpen = true) {
   const shimDir = ensurePnpmShims();
   const env = {
     ...process.env,
     PATH: shimDir + path.delimiter + (process.env.PATH ?? process.env.Path ?? ''),
   };
   const args = [resolveDshBin(), 'web', '--port', String(port)];
-  const usedNoOpen = !suppressNoOpen;
   if (usedNoOpen) args.push('--no-open');
   dshChild = spawn(resolveNodeBin(), args, {
     env,
@@ -117,16 +122,19 @@ function startDsh(port, logPath) {
     // POSIX 下让子进程成为进程组组长，退出时可整组回收（dsh 会再派生沙箱/worker 子进程）。
     detached: process.platform !== 'win32',
   });
-  let earlyBuffer = '';
-  const onChunk = (chunk) => {
-    const text = chunk.toString();
-    logStream.write(text);
-    process.stdout.write(text);
-    if (usedNoOpen) earlyBuffer += text;
-    for (const fn of stdoutListeners) fn(text);
+  let unknownOption = false;
+  const onLine = (line) => {
+    if (app.isQuitting) return;
+    if (line.includes('unknown option')) unknownOption = true;
+    const match = URL_PATTERN.exec(line);
+    if (match) {
+      onReady(match[1]);
+      line = 'dsh web: 已收到就绪信号';
+    }
+    logStream.write(line + '\n');
+    process.stdout.write(line + '\n');
   };
-  dshChild.stdout.on('data', onChunk);
-  dshChild.stderr.on('data', onChunk);
+  for (const input of [dshChild.stdout, dshChild.stderr]) createInterface({ input }).on('line', onLine);
   dshChild.on('error', (err) => {
     if (!app.isQuitting) {
       dialog.showErrorBox('dsh 服务启动失败', String(err && err.message ? err.message : err) + '\n日志：' + logPath);
@@ -135,10 +143,9 @@ function startDsh(port, logPath) {
   });
   dshChild.on('exit', (code) => {
     if (app.isQuitting) return;
-    if (usedNoOpen && earlyBuffer.includes('unknown option')) {
-      suppressNoOpen = true;
+    if (usedNoOpen && unknownOption) {
       logStream.write('actdsh: 该 dsh 版本不支持 --no-open，已回退为不带该参数重启。\n');
-      startDsh(port, logPath);
+      startDsh(port, logPath, onReady, false);
       return;
     }
     dialog.showErrorBox('dsh 服务已退出',
@@ -162,21 +169,21 @@ function killDshTree() {
 }
 
 // 等待官方 URL 就绪行；它是加载窗口的唯一权威依据（端口 0 时尤其如此）。
-function waitReadyUrl() {
+function waitReadyUrl(port, logPath) {
   return new Promise((resolve, reject) => {
-    let buffer = '';
     const timer = setTimeout(() => {
-      reject(new Error('等待 dsh 服务就绪超时。\n日志：' + path.join(app.getPath('userData'), 'dsh.log')));
+      reject(new Error('等待 dsh 服务就绪超时。\n日志：' + logPath));
     }, READY_TIMEOUT_MS);
-    stdoutListeners.push((text) => {
-      buffer += text;
-      const match = URL_PATTERN.exec(buffer);
-      if (match) {
-        clearTimeout(timer);
-        resolve(match[1]);
+    startDsh(port, logPath, (value) => {
+      clearTimeout(timer);
+      const url = URL.parse(value);
+      if (!url || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !Number(url.port)
+        || (port && Number(url.port) !== port) || url.username || url.password) {
+        reject(new Error('dsh 就绪地址与本机服务不一致'));
+        return;
       }
+      resolve(url.href);
     });
-    // 退出路径由 startDsh 的 exit 处理（含 --no-open 回退重启）；失败由上方超时兜底。
   });
 }
 
@@ -198,13 +205,14 @@ app.whenReady().then(async () => {
       width: 1440,
       height: 900,
       title: 'actdsh',
-      autoHideMenuBar: true,
+      autoHideMenuBar: process.platform !== 'win32' || !app.isPackaged,
       icon: fs.existsSync(iconPath) ? iconPath : undefined,
     });
     await mainWindow.loadFile(loadingFile());
-    startDsh(port, logPath);
-    const url = await waitReadyUrl();
-    await mainWindow.loadURL(url);
+    if (process.platform === 'win32' && app.isPackaged) require('./portable-update').installMenu(mainWindow);
+    const url = await waitReadyUrl(port, logPath);
+    await mainWindow.loadURL(url).catch(() => { throw new Error('无法载入本机 dsh 界面'); });
+    if (readyFile) fs.writeFileSync(readyFile, url + '\n', { flag: 'wx', mode: 0o600 });
   } catch (err) {
     dialog.showErrorBox('启动失败', String(err && err.message ? err.message : err));
     app.isQuitting = true;

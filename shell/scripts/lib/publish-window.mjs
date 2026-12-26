@@ -11,7 +11,6 @@
 
 const HOUR_MS = 3600 * 1000;
 
-/** 默认 72 小时：窗口早于这个长度关上过，就不再算「等一轮」。 */
 export const DEFAULT_STALE_AFTER_HOURS = 72;
 
 /** 阈值 12 小时：远大于实测的 97 分钟，又短到不至于让人第二天才发现。 */
@@ -22,13 +21,6 @@ export function parseTime(value) {
   return Number.isFinite(t) ? t : Number.NaN;
 }
 
-/**
- * 推进一轮等待状态。current 是本轮探针写出的等待读数。
- *
- * 重开窗口的两种情况：tag 变了（本就是另一个窗口），或同一 tag 但 firstSeenAt 老于
- * staleAfterHours——只有仍在等待的轮次会写状态，链条这么长说明中间窗口早已关上，
- * 那次等待属于另一个问题（上游根本不发齐），重新计时而不是继续累加。
- */
 export function advanceWindowState(prev, current, options = {}) {
   const { staleAfterHours = DEFAULT_STALE_AFTER_HOURS } = options;
   const now = parseTime(current.checkedAt);
@@ -38,7 +30,7 @@ export function advanceWindowState(prev, current, options = {}) {
     ? 'no-prev'
     : prev.tag !== current.tag ? 'tag-changed'
       : !Number.isFinite(prevFirstSeen) ? 'no-first-seen'
-        : now - prevFirstSeen > staleAfterHours * HOUR_MS ? 'stale' : null;
+        : now - parseTime(prev.lastSeenAt ?? prev.firstSeenAt) > staleAfterHours * HOUR_MS ? 'stale' : null;
   return {
     schemaVersion: 1,
     tag: current.tag,
